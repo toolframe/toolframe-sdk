@@ -43,6 +43,11 @@ A branch or mismatched tag is rejected. Downloaded files are the artifacts from
 that run; the publishing job does not rebuild them. Published files cannot be
 replaced under the same version.
 
+After upload, read-only downstream jobs build wheels from the public plugins'
+default branches and install the exact PyPI SDK release declared by the tag.
+Each job records the plugin revision, supported range, and test results.
+Rerun failed downstream jobs to retry verification after a successful upload.
+
 After PyPI publication, verify a clean installation:
 
 ```sh

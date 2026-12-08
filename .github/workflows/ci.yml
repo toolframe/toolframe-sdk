@@ -13,14 +13,10 @@ permissions:
 # Keep concurrency out of this reusable workflow so a publish caller cannot
 # cancel itself or lose the validation artifacts it is waiting for.
 jobs:
-  validate:
-    name: Python 3.14.7 / ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
+  package:
+    name: Python 3.14.7 / ubuntu-24.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-15]
     steps:
       - name: Check out the triggering revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -38,13 +34,50 @@ jobs:
           enable-cache: false
       - name: Lint, test, build and install the distributions
         shell: bash
-        run: bash scripts/validate.sh "$RUNNER_TEMP/sdk-dist"
+        run: bash scripts/validate.sh --with-fixture "$RUNNER_TEMP/sdk-dist"
       - name: Save validated distributions
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: sdk-distributions-${{ matrix.os }}-${{ github.sha }}
+          name: sdk-distributions-ubuntu-24.04-${{ github.sha }}
           path: |
             ${{ runner.temp }}/sdk-dist/*.whl
             ${{ runner.temp }}/sdk-dist/*.tar.gz
           if-no-files-found: error
           retention-days: 7
+          overwrite: true
+      - name: Share the frozen consumer tested with both SDKs
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: sdk-frozen-consumer-${{ github.sha }}
+          path: ${{ runner.temp }}/sdk-dist/fixture/*.whl
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  macos:
+    name: Python 3.14.7 / macos-15
+    needs: package
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.14.7'
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          version: '0.12.8'
+          enable-cache: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: sdk-distributions-ubuntu-24.04-${{ github.sha }}
+          path: ${{ runner.temp }}/sdk-dist
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: sdk-frozen-consumer-${{ github.sha }}
+          path: ${{ runner.temp }}/sdk-fixture
+      - name: Install the candidate and invoke the frozen plugin worker
+        run: bash scripts/check-installed.sh "$RUNNER_TEMP/sdk-dist/"*.whl "$RUNNER_TEMP/sdk-fixture/"*.whl

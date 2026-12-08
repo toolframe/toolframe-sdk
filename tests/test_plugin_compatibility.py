@@ -1,6 +1,8 @@
 """Exercise SDK selection without a resolver silently changing the target."""
 
 import importlib.util
+import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -57,3 +59,31 @@ def test_dependency_group_cycles_fail_before_installation():
         compatibility.development_requirements(
             {"dependency-groups": {"dev": [{"include-group": "dev"}]}}
         )
+
+
+def test_published_release_outside_plugin_range_is_reported_without_building(
+    tmp_path, monkeypatch
+):
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "consumer"\ndependencies = ["toolframe-sdk>=0.4.1,<1"]\n'
+    )
+    output = tmp_path / "report"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "check_plugin_compatibility.py",
+            "--project",
+            str(tmp_path),
+            "--published-sdk",
+            "0.4.0",
+            "--output",
+            str(output),
+        ],
+    )
+    compatibility.main()
+    report = json.loads((output / "report.json").read_text())
+    assert report["published_sdk"] == "0.4.0"
+    assert report["skipped"] == f"SDK 0.4.0 is outside {report['requirement']}"
+    assert report["passed"] is False
+    assert report["commands"] == []

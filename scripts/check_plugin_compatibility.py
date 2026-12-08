@@ -1,4 +1,4 @@
-"""Verify one immutable plugin wheel against a minimum or current SDK."""
+"""Verify one immutable plugin wheel against a selected SDK."""
 
 from __future__ import annotations
 
@@ -121,12 +121,16 @@ print(json.dumps({"sdk": expected_sdk, "protocol": PROTOCOL_VERSION, "entries": 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", required=True, type=Path)
-    parser.add_argument("--mode", choices=("minimum", "latest"), required=True)
+    selection = parser.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--mode", choices=("minimum", "latest"))
+    selection.add_argument("--published-sdk", type=Version, metavar="VERSION")
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--wheel", type=Path)
     parser.add_argument("--sdk-wheel", type=Path)
     parser.add_argument("--dependency-wheel", type=Path, action="append", default=[])
     args = parser.parse_args()
+    if args.published_sdk is not None and args.sdk_wheel:
+        parser.error("--published-sdk resolves the release from the package index")
     project_root = args.project.resolve()
     output = args.output.resolve()
     if output.exists():
@@ -144,7 +148,7 @@ def main():
     env.update(PYTHONNOUSERSITE="1", PYTHONDONTWRITEBYTECODE="1")
     report = {
         "package": project["name"],
-        "mode": args.mode,
+        "mode": args.mode or "published",
         "minimum": minimum,
         "requirement": requirement,
         "passed": False,
@@ -165,6 +169,17 @@ def main():
         )
 
     try:
+        selected = (
+            f"toolframe-sdk=={minimum}" if args.mode == "minimum" else requirement
+        )
+        if args.published_sdk is not None:
+            report["published_sdk"] = str(args.published_sdk)
+            if args.published_sdk not in Requirement(requirement).specifier:
+                reason = f"SDK {args.published_sdk} is outside {requirement}"
+                report["skipped"] = reason
+                print(reason, flush=True)
+                return
+            selected = f"toolframe-sdk=={args.published_sdk}"
         wheel = args.wheel.resolve() if args.wheel else None
         if wheel is None:
             run(
@@ -184,9 +199,6 @@ def main():
         runtime = output / "runtime"
         run("uv", "venv", "--python", sys.executable, runtime)
         python = runtime / "bin/python"
-        selected = (
-            f"toolframe-sdk=={minimum}" if args.mode == "minimum" else requirement
-        )
         sdk = [selected, *([str(args.sdk_wheel.resolve())] if args.sdk_wheel else [])]
         run(
             "uv",

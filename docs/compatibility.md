@@ -60,11 +60,19 @@ in the report. Ordinary checks use index packages. Optional external services an
 opt-in Core integration tests still require their owning validation workflows;
 skips are visible in the pytest output and are not application acceptance.
 
-Plugin CI runs both endpoints on pull requests, main and a daily schedule.
-The SDK's composite action runs the same script; callers pin its Git commit.
-Keep the existing locked validation as the reproducible baseline. A green locked
-run does not replace the latest-dependency check. A newly incompatible dependency
-requires a fix or a documented, targeted exclusion, not suppressing the check.
+Public plugin CI exercises the minimum and latest supported SDKs on relevant
+changes and release validation. Scheduled latest-SDK runs also exercise new
+transitive dependencies. The SDK's composite action runs the same script from
+the Git commit pinned by each caller. Locked package validation provides a
+reproducible baseline. Fix an incompatibility detected with floating dependencies
+or document a targeted exclusion.
+
+On SDK publication the downstream jobs in `publish.yml` check out the public
+plugins and run their worker and package tests against the exact version on
+PyPI. The checker records the resolved version and dependencies in `report.json`.
+If a plugin's declared range excludes the release, the report records the skip.
+The run retains the plugin commit alongside its results. To exercise a release
+locally, use `--published-sdk 0.4.1` in place of `--mode latest`.
 
 SDK distribution validation builds the frozen 0.4 consumer once, then installs
 and invokes that exact wheel with SDK 0.4.0 and the candidate SDK wheel. The

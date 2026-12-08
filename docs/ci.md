@@ -20,6 +20,8 @@ created sdist. The script then:
 3. Installs the wheel and its real runtime dependencies into another fresh
    environment, runs `uv pip check`, and checks every SDK module, version, typing
    marker, Pydantic contracts, JSON Schema validation and the worker CLI.
+4. Builds the frozen SDK 0.4 consumer once and invokes its worker with both
+   SDK 0.4.0 and the freshly built SDK.
 
 The installed-wheel checks run outside the source checkout using Python `-I`.
 They do not install dev tools or optional provider HTTP libraries into that
@@ -48,18 +50,23 @@ rejects that metadata. See the [Twine changelog](https://twine.readthedocs.io/en
 Workflow/script static checks:
 
 ```sh
-actionlint .github/workflows/ci.yml .github/workflows/publish.yml
-bash -n scripts/validate.sh
+actionlint
+bash -n scripts/validate.sh && bash -n scripts/check-installed.sh
 ```
 
 ## GitHub Actions
 
 `ci.yml` runs on pushes to `main`, pull requests, manual dispatch and reusable
-workflow calls. Its Python 3.14.7 matrix uses `ubuntu-24.04` and `macos-15`; these
-labels are listed in the [official GitHub runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
-Both jobs run the full local validation script and save wheel/sdist artifacts
-named `sdk-distributions-<runner>-<commit SHA>` for seven days. Each checks out the
-triggering SHA and has a 15-minute timeout. No job executes `pull_request_target`.
+workflow calls. On Ubuntu 24.04 it runs the full local validation with
+`--with-fixture`. This checks lint and formatting, executes the complete test
+suite and retains two artifacts for seven days. The SDK wheel and sdist are in
+`sdk-distributions-ubuntu-24.04-<commit SHA>`. The frozen consumer wheel is in
+`sdk-frozen-consumer-<commit SHA>`.
+
+The macOS 15 job downloads both artifacts from that run. It installs the SDK
+wheel with the platform's runtime dependencies, checks imports and the CLI, and
+invokes the frozen consumer through a real worker subprocess. Both jobs check
+out the triggering SHA, use Python 3.14.7 and have a 15-minute timeout.
 
 Actions are pinned to full commit IDs with release comments. Default permissions
 are `contents: read`, checkout does not persist credentials, and uv is pinned to
