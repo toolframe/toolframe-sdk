@@ -118,7 +118,12 @@ jobs:
           uv run --no-project --python 3.14.7 --with 'packaging>=25' python \
             scripts/check_plugin_compatibility.py --project plugin \
             --published-sdk "${RELEASE_TAG#v}" --output "$RUNNER_TEMP/downstream"
-          echo "tested=$(jq -r .passed "$RUNNER_TEMP/downstream/report.json")" >> "$GITHUB_OUTPUT"
+          tested=$(jq -er '
+            if .passed == true then "true"
+            elif .passed == false and .skipped then "false"
+            else error("Missing downstream validation outcome") end
+          ' "$RUNNER_TEMP/downstream/report.json")
+          echo "tested=$tested" >> "$GITHUB_OUTPUT"
       - name: Check OIDC runtime coverage
         if: matrix.plugin == 'toolframe-oidc-auth' && steps.verify.outputs.tested == 'true'
         run: >-

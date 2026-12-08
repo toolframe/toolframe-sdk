@@ -22,11 +22,9 @@ uvx ruff==0.16.8 format src tests scripts
 prek run --all-files
 ```
 
-The Ruff version and checked paths are pinned in
-[the hook configuration](.pre-commit-config.yaml); the Python rules remain in
-[pyproject.toml](pyproject.toml). CI uses these same hooks on all tracked files
-within their configured paths. Existing package, integration, and release checks
-run independently.
+The [hook configuration](.pre-commit-config.yaml) pins Ruff and its paths.
+The Ubuntu package job runs the locked Ruff version on those same directories
+with the rules from [pyproject.toml](pyproject.toml).
 
 ## Branches and commits
 
@@ -42,6 +40,6 @@ Commits with its default subject length of 5–80 characters. Pull requests chec
 their commits and title so the title can be used for a Conventional Commit when
 squash merging.
 
-Local hooks can be bypassed. CI reports `branch-policy`, `code-quality`, and
-`commit-policy`; maintainers must configure required status checks separately to
-make passing checks a merge requirement.
+The `branch-policy` and `commit-policy` jobs check repository policy. The
+`Python 3.14.7 / ubuntu-24.04` job enforces lint, formatting and package tests.
+Maintainers can require these checks in the repository's merge settings.

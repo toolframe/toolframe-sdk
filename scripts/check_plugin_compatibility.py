@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
+from xml.etree import ElementTree
 
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
@@ -73,24 +74,28 @@ import asyncio, importlib, importlib.metadata as metadata, json, pathlib, sys
 from packaging.requirements import Requirement
 from toolframe_sdk import PluginDefinition, PROTOCOL_VERSION
 from toolframe_sdk.rpc import RpcPeer
-name, expected_sdk = sys.argv[1:]
+name, expected_sdk, declared_entries = sys.argv[1:]
 assert metadata.version("toolframe-sdk") == expected_sdk
 distribution = metadata.distribution(name)
 direct = json.loads(distribution.read_text("direct_url.json") or "{}")
 assert not direct.get("dir_info", {}).get("editable", False)
 plugin_entries = [entry for entry in distribution.entry_points if entry.group == "toolframe.plugins"]
+installed = sorted((entry.name, entry.value) for entry in plugin_entries)
+expected = sorted(json.loads(declared_entries).items())
+assert installed == expected, (
+    f"Installed toolframe.plugins entry points {installed!r} differ from {expected!r}"
+)
 module_name = plugin_entries[0].value.split(":")[0] if plugin_entries else name.replace("-", "_")
 module = importlib.import_module(module_name)
 assert pathlib.Path(module.__file__).resolve().is_relative_to(pathlib.Path(sys.prefix).resolve())
 requirement = next(Requirement(value) for value in distribution.requires or []
                    if Requirement(value).name == "toolframe-sdk")
-assert expected_sdk in requirement.specifier
+assert requirement.specifier.contains(expected_sdk, prereleases=True)
 entries = []
-for entry in distribution.entry_points:
-    if entry.group == "toolframe.plugins":
-        definition = entry.load()
-        PluginDefinition.model_validate(definition.model_dump(mode="json"))
-        entries.append({"id": definition.id, "entrypoint": entry.value})
+for entry in plugin_entries:
+    definition = entry.load()
+    PluginDefinition.model_validate(definition.model_dump(mode="json"))
+    entries.append({"id": definition.id, "entrypoint": entry.value})
 async def describe(entry):
     process = await asyncio.create_subprocess_exec(
         sys.executable, "-I", "-m", "toolframe_sdk.worker", "--entrypoint", entry["entrypoint"],
@@ -116,6 +121,15 @@ for entry in entries:
     asyncio.run(describe(entry))
 print(json.dumps({"sdk": expected_sdk, "protocol": PROTOCOL_VERSION, "entries": entries}))
 """
+
+
+def passed_package_tests(junit):
+    if not junit.is_file():
+        return 0
+    return sum(
+        all(case.find(tag) is None for tag in ("skipped", "failure", "error"))
+        for case in ElementTree.parse(junit).iter("testcase")
+    )
 
 
 def main():
@@ -174,7 +188,9 @@ def main():
         )
         if args.published_sdk is not None:
             report["published_sdk"] = str(args.published_sdk)
-            if args.published_sdk not in Requirement(requirement).specifier:
+            if not Requirement(requirement).specifier.contains(
+                args.published_sdk, prereleases=True
+            ):
                 reason = f"SDK {args.published_sdk} is outside {requirement}"
                 report["skipped"] = reason
                 print(reason, flush=True)
@@ -219,9 +235,16 @@ def main():
             "from importlib.metadata import version; print(version('toolframe-sdk'))",
             capture=True,
         ).stdout.strip()
+        report["sdk"] = sdk_version
+        if (
+            args.published_sdk is not None
+            and Version(sdk_version) != args.published_sdk
+        ):
+            raise ValueError(
+                f"Expected published SDK {args.published_sdk}, installed {sdk_version}"
+            )
         constraint = output / "sdk-constraint.txt"
         constraint.write_text(f"toolframe-sdk=={sdk_version}\n")
-        report["sdk"] = sdk_version
         if args.sdk_wheel:
             report["sdk_wheel"] = {
                 "path": str(args.sdk_wheel.resolve()),
@@ -235,6 +258,9 @@ def main():
                 SMOKE,
                 project["name"],
                 sdk_version,
+                json.dumps(
+                    project.get("entry-points", {}).get("toolframe.plugins", {})
+                ),
                 cwd=output,
                 capture=True,
             ).stdout
@@ -265,6 +291,27 @@ def main():
             "pytest>=8,<10",
         )
         run("uv", "pip", "check", "--python", python)
+        report["resolved"] = json.loads(
+            run(
+                "uv",
+                "pip",
+                "list",
+                "--python",
+                python,
+                "--format",
+                "json",
+                capture=True,
+            ).stdout
+        )
+        installed = {
+            canonicalize_name(package["name"]): package["version"]
+            for package in report["resolved"]
+        }
+        test_sdk = installed.get("toolframe-sdk")
+        if test_sdk is None or Version(test_sdk) != Version(sdk_version):
+            raise ValueError(
+                f"Test dependencies changed the SDK from {sdk_version} to {test_sdk}"
+            )
         tests = [
             path
             for pattern in ("test_*.py", "*_test.py")
@@ -284,18 +331,10 @@ def main():
                 output / "pytest.xml",
                 "tests",
             )
-        report["resolved"] = json.loads(
-            run(
-                "uv",
-                "pip",
-                "list",
-                "--python",
-                python,
-                "--format",
-                "json",
-                capture=True,
-            ).stdout
-        )
+        if args.published_sdk is not None:
+            report["passed_package_tests"] = passed_package_tests(output / "pytest.xml")
+            if not report["passed_package_tests"]:
+                raise ValueError("No package test passed against the published SDK")
         report["passed"] = True
     finally:
         (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")

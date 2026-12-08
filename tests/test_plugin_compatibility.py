@@ -2,7 +2,9 @@
 
 import importlib.util
 import json
+import subprocess
 import sys
+from importlib import metadata
 from pathlib import Path
 
 import pytest
@@ -87,3 +89,100 @@ def test_published_release_outside_plugin_range_is_reported_without_building(
     assert report["skipped"] == f"SDK 0.4.0 is outside {report['requirement']}"
     assert report["passed"] is False
     assert report["commands"] == []
+
+
+@pytest.mark.parametrize(
+    "entry_points", ["", "other = consumer:worker", "worker = consumer:other"]
+)
+def test_worker_probe_rejects_installed_entry_points_that_differ_from_source(
+    tmp_path, entry_points
+):
+    info = tmp_path / "consumer-0.1.dist-info"
+    info.mkdir()
+    (info / "METADATA").write_text(
+        "Metadata-Version: 2.4\nName: consumer\nVersion: 0.1\n"
+    )
+    (info / "entry_points.txt").write_text(f"[toolframe.plugins]\n{entry_points}\n")
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            compatibility.SMOKE,
+            "consumer",
+            metadata.version("toolframe-sdk"),
+            json.dumps({"worker": "consumer:worker"}),
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "Installed toolframe.plugins entry points" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("worker_sdk", "error"),
+    [
+        ("0.4.2rc1+local", "Expected published SDK"),
+        ("0.4.2rc1", "Test dependencies changed the SDK"),
+    ],
+)
+def test_explicit_prerelease_in_range_stays_exact_for_worker_and_package_tests(
+    tmp_path, monkeypatch, worker_sdk, error
+):
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "consumer"\ndependencies = ["toolframe-sdk>=0.4.0,<1"]\n'
+    )
+    wheel = tmp_path / "consumer.whl"
+    wheel.write_bytes(b"test")
+    output = tmp_path / "report"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "check",
+            "--project",
+            str(tmp_path),
+            "--published-sdk",
+            "0.4.2rc1",
+            "--output",
+            str(output),
+            "--wheel",
+            str(wheel),
+        ],
+    )
+
+    def run(argv, **kwargs):
+        stdout = ""
+        if argv[:3] == ["uv", "pip", "install"] and "--constraint" not in argv:
+            assert "toolframe-sdk==0.4.2rc1" in argv
+        if argv[1:3] == ["-I", "-c"]:
+            stdout = (
+                json.dumps({"entries": []})
+                if argv[3] == compatibility.SMOKE
+                else worker_sdk
+            )
+        if argv[:3] == ["uv", "pip", "list"]:
+            stdout = json.dumps(
+                [{"name": "toolframe-sdk", "version": "0.4.2rc1+local"}]
+            )
+        return subprocess.CompletedProcess(argv, 0, stdout=stdout)
+
+    monkeypatch.setattr(compatibility.subprocess, "run", run)
+    with pytest.raises(ValueError, match=error):
+        compatibility.main()
+    report = json.loads((output / "report.json").read_text())
+    assert report["passed"] is False and "skipped" not in report
+
+
+def test_published_release_counts_only_executed_passing_package_tests(tmp_path):
+    junit = tmp_path / "pytest.xml"
+    assert compatibility.passed_package_tests(junit) == 0
+    cases = "".join(
+        f"<testcase><{tag}/></testcase>" for tag in ("skipped", "failure", "error")
+    )
+    junit.write_text(f"<testsuite>{cases}</testsuite>")
+    assert compatibility.passed_package_tests(junit) == 0
+    junit.write_text(f"<testsuite>{cases}<testcase/></testsuite>")
+    assert compatibility.passed_package_tests(junit) == 1

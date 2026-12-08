@@ -68,9 +68,13 @@ reproducible baseline. Fix an incompatibility detected with floating dependencie
 or document a targeted exclusion.
 
 On SDK publication the downstream jobs in `publish.yml` check out the public
-plugins and run their worker and package tests against the exact version on
-PyPI. The checker records the resolved version and dependencies in `report.json`.
-If a plugin's declared range excludes the release, the report records the skip.
+consumers and run package tests against the exact PyPI version. The checker
+compares the wheel's plugin entry points with the names and values declared in
+`pyproject.toml` and starts a worker for each one. Libraries such as
+`toolframe-testkit` exercise their package tests without a plugin worker.
+The report records the resolved SDK, dependencies and number of passing tests.
+At least one package test must pass for each consumer that supports the release.
+If a consumer's declared range excludes the release, the report records the skip.
 The run retains the plugin commit alongside its results. To exercise a release
 locally, use `--published-sdk 0.4.1` in place of `--mode latest`.
 
