@@ -1,5 +1,5 @@
 name: Check plugin SDK compatibility
-description: Install a plugin wheel with its minimum or latest supported SDK and run its tests.
+description: Verify a plugin wheel against the selected SDK and require at least one passing package test.
 inputs:
   mode:
     description: SDK selection (minimum or latest)

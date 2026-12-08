@@ -36,8 +36,11 @@ compatible updates can reuse that wheel.
 `scripts/check_plugin_compatibility.py` builds one wheel and installs it into
 separate environments using the declared minimum SDK and the newest SDK allowed
 by the range. Each environment checks installed metadata, imports the public
-entry point, describes a real SDK worker and runs the package tests. The newest
-SDK is selected before test dependencies are added and remains constrained, so
+entry point, describes a real SDK worker and runs pytest on the plugin's
+`tests/` directory. Every supported SDK check requires a successful pytest
+exit and at least one passing package test. The JSON report records the number
+of passing cases, and JUnit records failures, errors and individual skips.
+The newest SDK is selected before test dependencies are added and remains constrained, so
 test dependencies cannot silently downgrade the SDK under test. No editable
 sibling sources or development lockfiles participate.
 
@@ -60,11 +63,22 @@ in the report. Ordinary checks use index packages. Optional external services an
 opt-in Core integration tests still require their owning validation workflows;
 skips are visible in the pytest output and are not application acceptance.
 
-Plugin CI runs both endpoints on pull requests, main and a daily schedule.
-The SDK's composite action runs the same script; callers pin its Git commit.
-Keep the existing locked validation as the reproducible baseline. A green locked
-run does not replace the latest-dependency check. A newly incompatible dependency
-requires a fix or a documented, targeted exclusion, not suppressing the check.
+Public plugin CI exercises the minimum and latest supported SDKs on relevant
+changes and release validation. Scheduled latest-SDK runs also exercise new
+transitive dependencies. The SDK's composite action runs the same script from
+the Git commit pinned by each caller. Locked package validation provides a
+reproducible baseline. Fix an incompatibility detected with floating dependencies
+or document a targeted exclusion.
+
+On SDK publication the downstream jobs in `publish.yml` check out the public
+consumers and run package tests against the exact PyPI version. The checker
+compares the wheel's plugin entry points with the names and values declared in
+`pyproject.toml` and starts a worker for each one. Libraries such as
+`toolframe-testkit` exercise their package tests without a plugin worker.
+The report records the resolved SDK and dependencies alongside the test results.
+If a consumer's declared range excludes the release, the report records the skip.
+The run retains the plugin commit alongside its results. To exercise a release
+locally, use `--published-sdk 0.4.1` in place of `--mode latest`.
 
 SDK distribution validation builds the frozen 0.4 consumer once, then installs
 and invokes that exact wheel with SDK 0.4.0 and the candidate SDK wheel. The
