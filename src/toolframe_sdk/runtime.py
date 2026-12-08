@@ -31,6 +31,7 @@ class RuntimeContext:
         state_directory=None,
         private_secrets=None,
         endpoints=None,
+        local_log_level=logging.INFO,
     ):
         self.peer, self.plugin_id, self.generation = peer, plugin_id, generation
         self.config = config or {}
@@ -39,9 +40,9 @@ class RuntimeContext:
         self.endpoints = endpoints or {}
         tracing = getattr(peer, "tracing", None)
         level = (
-            min(logging.INFO, tracing.logs.handler.level)
+            min(local_log_level, tracing.logs.handler.level)
             if tracing and tracing.logs
-            else logging.INFO
+            else local_log_level
         )
         self.log = plugin_logger(plugin_id, generation, level=level)
         self.tasks: set[asyncio.Task] = set()

@@ -53,12 +53,16 @@ identity remains that of the Dashboard provider executing the page.
 
 ## Local output and optional export
 
-Workers and Core write structured JSON records at `INFO` and above to stderr.
-This works with telemetry disabled and requires no OpenTelemetry dependency.
-Core retains each worker's bounded stderr tail through its existing diagnostics.
-The worker's standard Python logging records also pass through these handlers,
-subject to their own logger levels. Toolframe does not change third-party logger
-levels or replace their existing handlers.
+Workers write JSON records to stderr at INFO and above by default. A foreground
+Core can request local DEBUG records during `runtime.describe`. The SDK then
+admits `context.log.debug()` at the source. With local forwarding enabled, each
+JSON record on the worker pipe starts with an ASCII record separator (0x1E)
+so Core can distinguish it from ordinary output.
+
+Core routes these records to its configured outputs and retains the worker's
+bounded stderr tail for diagnostics. Embedded Core hosts emit JSON locally.
+Local logging works with telemetry disabled. Third-party Python loggers retain
+their own levels and handlers.
 
 The SDK logs plugin activation at `INFO`, service call start/completion at
 `DEBUG`, and operation failures at `ERROR`. Completion records include elapsed
@@ -71,7 +75,7 @@ OTLP log export requires both `TOOLFRAME_TRACING_ENABLED=true` and
 `none`; setting a collector address alone does not enable them. Configure
 `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` or the shared `OTEL_EXPORTER_OTLP_ENDPOINT`.
 `TOOLFRAME_LOGS_LEVEL` sets the minimum export level, defaulting to `INFO`; use
-`DEBUG` to include automatic service call records. Local output stays at `INFO`.
+`DEBUG` to include automatic service call records. Core sets the local output threshold independently.
 `OTEL_SDK_DISABLED=true` disables all telemetry export.
 
 Each process owns its logger provider, bounded batch queue and exporter. Core

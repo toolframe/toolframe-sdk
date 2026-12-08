@@ -3,10 +3,13 @@ import json
 import os
 import sys
 
+import pytest
+
 from toolframe_sdk.rpc import RpcPeer
 
 
-async def test_real_worker_describes_validates_and_cleans_up_on_eof(tmp_path):
+@pytest.mark.parametrize("options", [None, {"debug": False}, {"debug": True}])
+async def test_real_worker_describes_validates_and_cleans_up_on_eof(tmp_path, options):
     (tmp_path / "fixture_plugin.py").write_text("""
 from toolframe_sdk import AuthorizationSpec, ScopeSpec, Plugin, PluginDefinition, ServiceSpec, MethodSpec
 print("library stdout is a log")
@@ -41,7 +44,11 @@ plugin = PluginDefinition(authorization=AuthorizationSpec(), id="example", facto
     peer = RpcPeer(process.stdout, process.stdin, handler)
     reader = asyncio.create_task(peer.run())
     try:
-        report = await peer.request("runtime.describe")
+        report = await peer.request(
+            "runtime.describe",
+            {"local_logging": options} if options is not None else {},
+        )
+        assert bool(report.get("framed_logs")) == (options is not None)
         assert report["definition"]["id"] == "example"
         await peer.request(
             "runtime.activate",
@@ -59,9 +66,17 @@ plugin = PluginDefinition(authorization=AuthorizationSpec(), id="example", facto
         process.stdin.close()
         await asyncio.wait_for(process.wait(), 5)
         assert (tmp_path / "closed").read_text() == "disposed"
-        stderr = (await process.stderr.read()).decode().splitlines()
+        stderr = (await process.stderr.read()).decode().split("\n")
         assert "library stdout is a log" in stderr
-        logs = [json.loads(line) for line in stderr if line.startswith("{")]
+        prefix = "\x1e" if options is not None else ""
+        logs = [
+            json.loads(line.removeprefix(prefix))
+            for line in stderr
+            if line.startswith(prefix + "{")
+        ]
+        assert any(log["message"] == "Plugin call started" for log in logs) == bool(
+            options and options["debug"]
+        )
         call = next(log for log in logs if log["message"] == "Calling dependency")
         assert call["attributes"]["toolframe.plugin.id"] == "example"
         assert call["attributes"]["toolframe.plugin.generation"] == "g1"
