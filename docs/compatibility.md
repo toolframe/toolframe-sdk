@@ -36,8 +36,11 @@ compatible updates can reuse that wheel.
 `scripts/check_plugin_compatibility.py` builds one wheel and installs it into
 separate environments using the declared minimum SDK and the newest SDK allowed
 by the range. Each environment checks installed metadata, imports the public
-entry point, describes a real SDK worker and runs the package tests. The newest
-SDK is selected before test dependencies are added and remains constrained, so
+entry point, describes a real SDK worker and runs pytest on the plugin's
+`tests/` directory. Every supported SDK check requires a successful pytest
+exit and at least one passing package test. The JSON report records the number
+of passing cases, and JUnit records failures, errors and individual skips.
+The newest SDK is selected before test dependencies are added and remains constrained, so
 test dependencies cannot silently downgrade the SDK under test. No editable
 sibling sources or development lockfiles participate.
 
@@ -72,8 +75,7 @@ consumers and run package tests against the exact PyPI version. The checker
 compares the wheel's plugin entry points with the names and values declared in
 `pyproject.toml` and starts a worker for each one. Libraries such as
 `toolframe-testkit` exercise their package tests without a plugin worker.
-The report records the resolved SDK, dependencies and number of passing tests.
-At least one package test must pass for each consumer that supports the release.
+The report records the resolved SDK and dependencies alongside the test results.
 If a consumer's declared range excludes the release, the report records the skip.
 The run retains the plugin commit alongside its results. To exercise a release
 locally, use `--published-sdk 0.4.1` in place of `--mode latest`.

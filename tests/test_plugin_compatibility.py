@@ -88,6 +88,7 @@ def test_published_release_outside_plugin_range_is_reported_without_building(
     assert report["published_sdk"] == "0.4.0"
     assert report["skipped"] == f"SDK 0.4.0 is outside {report['requirement']}"
     assert report["passed"] is False
+    assert "passed_package_tests" not in report
     assert report["commands"] == []
 
 
@@ -176,13 +177,92 @@ def test_explicit_prerelease_in_range_stays_exact_for_worker_and_package_tests(
     assert report["passed"] is False and "skipped" not in report
 
 
-def test_published_release_counts_only_executed_passing_package_tests(tmp_path):
-    junit = tmp_path / "pytest.xml"
-    assert compatibility.passed_package_tests(junit) == 0
-    cases = "".join(
-        f"<testcase><{tag}/></testcase>" for tag in ("skipped", "failure", "error")
+@pytest.mark.parametrize(
+    ("cases", "exit_code", "expected_passes", "error"),
+    [
+        ('<testcase name="a"/><testcase name="b"><skipped/></testcase>', 0, 1, None),
+        ('<testcase name="a"><skipped/></testcase>', 0, 0, ValueError),
+        ('<testcase name="a"><error/></testcase>', 0, 0, ValueError),
+        (
+            '<testcase name="a"/><testcase name="b"><failure/></testcase>',
+            0,
+            1,
+            ValueError,
+        ),
+        (
+            '<testcase name="a"/><testcase name="b"><failure/></testcase>',
+            1,
+            1,
+            subprocess.CalledProcessError,
+        ),
+        ('<testcase name="a"/>', 2, 1, subprocess.CalledProcessError),
+        ("", 5, 0, subprocess.CalledProcessError),
+        ("<broken", 0, 0, ValueError),
+        ("<testcase/>", 0, 0, ValueError),
+    ],
+)
+def test_sdk_check_requires_passing_pytest_and_valid_testcase_evidence(
+    tmp_path, cases, exit_code, expected_passes, error
+):
+    (tmp_path / "tests").mkdir()
+    report = {"passed_package_tests": 0}
+
+    def pytest_run(*command, check):
+        assert not check and command[-1] == "tests"
+        (tmp_path / "pytest.xml").write_text(
+            f"<testsuites><testsuite>{cases}</testsuite></testsuites>"
+        )
+        return subprocess.CompletedProcess(command, exit_code)
+
+    if error:
+        with pytest.raises(error):
+            compatibility.check_package_tests(
+                tmp_path, sys.executable, tmp_path, report, pytest_run
+            )
+    else:
+        compatibility.check_package_tests(
+            tmp_path, sys.executable, tmp_path, report, pytest_run
+        )
+    assert report["passed_package_tests"] == expected_passes
+    assert report["pytest_exit_code"] == exit_code
+
+
+@pytest.mark.parametrize("mode", ["minimum", "latest", "published"])
+def test_each_mode_rejects_a_missing_package_test_directory(
+    tmp_path, monkeypatch, mode
+):
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "consumer"\ndependencies = ["toolframe-sdk>=0.4.0,<1"]\n'
     )
-    junit.write_text(f"<testsuite>{cases}</testsuite>")
-    assert compatibility.passed_package_tests(junit) == 0
-    junit.write_text(f"<testsuite>{cases}<testcase/></testsuite>")
-    assert compatibility.passed_package_tests(junit) == 1
+    wheel = tmp_path / "consumer.whl"
+    wheel.write_bytes(b"fixture")
+    output = tmp_path / "evidence"
+    options = ["--published-sdk", "0.4.0"] if mode == "published" else ["--mode", mode]
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "check",
+            "--project",
+            str(tmp_path),
+            "--wheel",
+            str(wheel),
+            "--output",
+            str(output),
+            *options,
+        ],
+    )
+
+    def run(argv, **kwargs):
+        value = ""
+        if argv[1:3] == ["-I", "-c"]:
+            value = '{"entries":[]}' if argv[3] == compatibility.SMOKE else "0.4.0"
+        elif argv[:3] == ["uv", "pip", "list"]:
+            value = '[{"name":"toolframe-sdk","version":"0.4.0"}]'
+        return subprocess.CompletedProcess(argv, 0, stdout=value)
+
+    monkeypatch.setattr(compatibility.subprocess, "run", run)
+    with pytest.raises(ValueError, match="Missing package test suite"):
+        compatibility.main()
+    report = json.loads((output / "report.json").read_text())
+    assert report["passed"] is False and report["passed_package_tests"] == 0

@@ -123,13 +123,53 @@ print(json.dumps({"sdk": expected_sdk, "protocol": PROTOCOL_VERSION, "entries": 
 """
 
 
-def passed_package_tests(junit):
-    if not junit.is_file():
-        return 0
-    return sum(
-        all(case.find(tag) is None for tag in ("skipped", "failure", "error"))
-        for case in ElementTree.parse(junit).iter("testcase")
+def check_package_tests(project, python, output, report, run):
+    tests = project / "tests"
+    report["package_tests"] = tests.is_dir()
+    if not report["package_tests"]:
+        raise ValueError("Missing package test suite")
+
+    junit = output / "pytest.xml"
+    result = run(
+        python,
+        "-I",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "--junitxml",
+        junit,
+        "tests",
+        check=False,
     )
+    report["pytest_exit_code"] = result.returncode
+    if not junit.is_file():
+        result.check_returncode()
+        raise ValueError("Missing pytest JUnit report")
+    try:
+        root = ElementTree.parse(junit).getroot()
+    except ElementTree.ParseError as error:
+        raise ValueError("Invalid pytest JUnit report") from error
+    if root.tag not in {"testsuite", "testsuites"}:
+        raise ValueError("Invalid pytest JUnit report root")
+    passed = failures = 0
+    for suite in root.iter("testsuite"):
+        for case in suite.findall("testcase"):
+            if not case.get("name"):
+                raise ValueError("Missing testcase name in pytest JUnit report")
+            if case.find("failure") is not None or case.find("error") is not None:
+                failures += 1
+            elif case.find("skipped") is None:
+                passed += 1
+    report["passed_package_tests"] = passed
+    result.check_returncode()
+    if failures:
+        raise ValueError(
+            f"Pytest JUnit report contains {failures} failed package tests"
+        )
+    if not report["passed_package_tests"]:
+        raise ValueError("No package test passed against the selected SDK")
 
 
 def main():
@@ -169,7 +209,7 @@ def main():
         "commands": [],
     }
 
-    def run(*command, cwd=project_root, capture=False):
+    def run(*command, cwd=project_root, capture=False, check=True):
         argv = list(map(str, command))
         print("+ " + shlex.join(argv), flush=True)
         report["commands"].append(argv)
@@ -177,7 +217,7 @@ def main():
             argv,
             cwd=cwd,
             env=env,
-            check=True,
+            check=check,
             text=True,
             stdout=subprocess.PIPE if capture else None,
         )
@@ -196,6 +236,7 @@ def main():
                 print(reason, flush=True)
                 return
             selected = f"toolframe-sdk=={args.published_sdk}"
+        report["passed_package_tests"] = 0
         wheel = args.wheel.resolve() if args.wheel else None
         if wheel is None:
             run(
@@ -312,29 +353,7 @@ def main():
             raise ValueError(
                 f"Test dependencies changed the SDK from {sdk_version} to {test_sdk}"
             )
-        tests = [
-            path
-            for pattern in ("test_*.py", "*_test.py")
-            for path in (project_root / "tests").rglob(pattern)
-        ]
-        report["package_tests"] = bool(tests)
-        if tests:
-            run(
-                python,
-                "-I",
-                "-m",
-                "pytest",
-                "-q",
-                "-p",
-                "no:cacheprovider",
-                "--junitxml",
-                output / "pytest.xml",
-                "tests",
-            )
-        if args.published_sdk is not None:
-            report["passed_package_tests"] = passed_package_tests(output / "pytest.xml")
-            if not report["passed_package_tests"]:
-                raise ValueError("No package test passed against the published SDK")
+        check_package_tests(project_root, python, output, report, run)
         report["passed"] = True
     finally:
         (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
