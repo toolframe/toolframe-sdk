@@ -35,6 +35,8 @@ class Worker:
         )
         self.peer = None
         self.logging = None
+        self.local_log_level = logging.INFO
+        self.framed_logs = False
         self.lifecycle_lock = asyncio.Lock()
 
     def describe(self):
@@ -105,15 +107,23 @@ class Worker:
                     "toolframe.worker", params.get("tracing", {}), install_global=True
                 )
             if self.logging is None:
+                local = params.get("local_logging")
+                self.framed_logs = isinstance(local, dict)
+                if self.framed_logs and local.get("debug") is True:
+                    self.local_log_level = logging.DEBUG
                 self.logging = LoggingSession(
                     logging.getLogger(),
                     params.get("logging", params.get("tracing", {})),
                     tracing=self.peer.tracing,
+                    local_level=self.local_log_level,
+                    framed=self.framed_logs,
                 )
             report = self.describe()
             self.logging.attributes.setdefault(
                 "toolframe.plugin.id", self.definition.id
             )
+            if self.framed_logs:
+                report["framed_logs"] = True
             return report
         if method == "runtime.activate":
             async with self.lifecycle_lock:
@@ -129,6 +139,7 @@ class Worker:
                     state_directory=params.get("state_directory"),
                     private_secrets=params.get("private_secrets"),
                     endpoints=params.get("endpoints"),
+                    local_log_level=self.local_log_level,
                 )
                 factory = load_object(self.definition.factory)
                 self.plugin = await resolve(factory(self.context))

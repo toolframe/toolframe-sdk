@@ -116,6 +116,10 @@ class _ContextFilter(logging.Filter):
 
 
 class _JsonFormatter(logging.Formatter):
+    def __init__(self, *, framed=False):
+        super().__init__()
+        self.framed = framed
+
     def format(self, record):
         value = {
             "timestamp": datetime.fromtimestamp(record.created, UTC).isoformat(),
@@ -127,13 +131,22 @@ class _JsonFormatter(logging.Formatter):
         for key in ("trace_id", "span_id"):
             if key in record.__dict__:
                 value[key] = record.__dict__[key]
-        return json.dumps(value, ensure_ascii=False, default=str)
+        line = json.dumps(value, ensure_ascii=False, default=str)
+        return "\x1e" + line if self.framed else line
 
 
 class LoggingSession:
     """Own only the handlers installed for one Core instance or worker process."""
 
-    def __init__(self, logger, attributes=None, *, tracing=None):
+    def __init__(
+        self,
+        logger,
+        attributes=None,
+        *,
+        tracing=None,
+        local_level=logging.INFO,
+        framed=False,
+    ):
         self.logger = logger
         self.handlers = []
         self.attributes = dict(attributes or {})
@@ -141,8 +154,8 @@ class LoggingSession:
             self.attributes, tracing.log_correlation if tracing else None
         )
         local = logging.StreamHandler(sys.stderr)
-        local.setLevel(logging.INFO)
-        local.setFormatter(_JsonFormatter())
+        local.setLevel(local_level)
+        local.setFormatter(_JsonFormatter(framed=framed))
         handlers = [local]
         if tracing and tracing.logs:
             handlers.append(tracing.logs.handler)
