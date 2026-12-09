@@ -83,7 +83,11 @@ def check_wheel(path: Path, record: dict, name: str, version: str) -> None:
 
 
 def published_files(
-    directory: Path, name: str, version: str, package: dict
+    directory: Path,
+    name: str,
+    version: str,
+    package: dict,
+    supplied: Path | None = None,
 ) -> list[dict]:
     metadata = directory / "release.json"
     fetch(f"https://pypi.org/pypi/{quote(name)}/{quote(version)}/json", metadata)
@@ -109,10 +113,17 @@ def published_files(
         if url in locked and locked[url] != sha:
             raise ValueError(f"Resolver and PyPI disagree on {filename}")
         destination = directory / "wheels" / filename
-        fetch(url, destination)
+        if supplied is not None and filename == supplied.name:
+            shutil.copyfile(supplied, destination)
+        else:
+            fetch(url, destination)
         record = {"filename": filename, "sha256": sha, "url": url}
         check_wheel(destination, record, name, version)
         files.append(record)
+    if supplied is not None and supplied.name not in {f["filename"] for f in files}:
+        raise ValueError(
+            f"Supplied wheel is missing from the PyPI release: {supplied.name}"
+        )
     if not any(locked.get(f["url"]) == f["sha256"] for f in files):
         raise ValueError(
             f"No non-yanked PyPI wheel matches uv's resolution for {name}=={version}"
@@ -130,12 +141,22 @@ def resolve(args: argparse.Namespace, directory: Path) -> None:
     (directory / "wheels").mkdir()
     shutil.copyfile(Path(__file__), directory / "resolver.py")
     candidates = {}
+    supplied = {}
     roots = list(args.requirement)
+    for wheel in args.published_wheel:
+        name, version = identity(wheel)
+        checked_filename(wheel.name)
+        if not in_family(name) or name in supplied:
+            raise ValueError(
+                f"Supply one published wheel per Toolframe package: {name}"
+            )
+        supplied[name] = wheel
+        roots.append(f"{name}=={version}")
     for wheel in args.candidate_wheel:
         name, version = identity(wheel)
         filename = checked_filename(wheel.name)
-        if name in candidates:
-            raise ValueError(f"Multiple candidate wheels for {name}")
+        if name in candidates or name in supplied:
+            raise ValueError(f"Multiple supplied wheels for {name}")
         target = directory / "candidates" / filename
         target.parent.mkdir(exist_ok=True)
         shutil.copyfile(wheel, target)
@@ -213,10 +234,14 @@ def resolve(args: argparse.Namespace, directory: Path) -> None:
                 raise ValueError(f"More than one resolved version for {name}")
             packages[name] = {
                 "version": version,
-                "files": published_files(directory, name, version, package),
+                "files": published_files(
+                    directory, name, version, package, supplied.get(name)
+                ),
             }
     if candidates.keys() != found_candidates:
         raise ValueError("The resolution omitted a candidate")
+    if not supplied.keys() <= packages.keys():
+        raise ValueError("The resolution omitted a supplied public wheel")
     (directory / "selection.json").write_text(
         json.dumps(
             {
@@ -331,6 +356,13 @@ def main() -> None:
     select.add_argument("--requirement", action="append", default=[])
     select.add_argument("--requirements", type=Path, action="append", default=[])
     select.add_argument("--allow-prerelease", action="append", default=[])
+    select.add_argument(
+        "--published-wheel",
+        type=Path,
+        action="append",
+        default=[],
+        help="Reuse a downloaded public wheel after checking it against PyPI",
+    )
     check = commands.add_parser("verify")
     check.add_argument("--directory", required=True, type=Path)
     check.add_argument("--wheel-constraints", type=Path)

@@ -18,7 +18,7 @@ The SDK supplies scoped storage clients and the worker protocol shared by Core a
 Use Python 3.14+:
 
 ```sh
-python -m pip install toolframe-sdk==0.4.2
+python -m pip install 'toolframe-sdk>=0.4.0,<1'
 ```
 
 A plugin definition names its factory and declares its permissions:

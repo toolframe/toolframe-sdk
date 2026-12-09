@@ -14,8 +14,9 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 from packaging.requirements import Requirement
-from packaging.utils import canonicalize_name
+from packaging.utils import canonicalize_name, parse_wheel_filename
 from packaging.version import Version
+from pypi_selection import in_family
 
 
 def sdk_requirement(project):
@@ -67,6 +68,132 @@ def development_requirements(document):
     ]
     settings = document.get("tool", {}).get("toolframe-compatibility", {})
     return [*requirements, *settings.get("test-dependencies", [])]
+
+
+def test_extras(project):
+    return sorted(
+        set(project.get("optional-dependencies", {})) - {"operator", "tracing"}
+    )
+
+
+def select_dependencies(
+    args, wheel, requirement, minimum, document, output, report, run
+):
+    helper = Path(__file__).with_name("pypi_selection.py")
+    project = document["project"]
+    name, version, _, _ = parse_wheel_filename(wheel.name)
+    if name != canonicalize_name(project["name"]) or (
+        "version" in project and version != Version(project["version"])
+    ):
+        raise ValueError("Candidate wheel differs from the plugin checkout")
+    candidates = [wheel]
+    local_sdk = args.sdk_wheel and args.published_sdk is None
+    if local_sdk:
+        candidates.append(args.sdk_wheel.resolve())
+    test_wheels = [path.resolve() for path in args.dependency_wheel]
+    expected = args.published_sdk or (
+        Version(minimum) if args.mode == "minimum" else None
+    )
+    if args.sdk_wheel:
+        name, supplied, _, _ = parse_wheel_filename(args.sdk_wheel.name)
+        if name != "toolframe-sdk" or (expected is not None and supplied != expected):
+            raise ValueError("Supplied SDK wheel differs from the selected endpoint")
+        expected = supplied
+
+    def resolve(directory, inputs, requirements):
+        command = [sys.executable, helper, "resolve", "--output", directory]
+        for path in inputs:
+            command.extend(("--candidate-wheel", path))
+        for item in requirements:
+            command.extend(("--requirement", item))
+        if args.published_sdk is not None and args.sdk_wheel:
+            command.extend(("--published-wheel", args.sdk_wheel.resolve()))
+        if expected is not None and expected.is_prerelease:
+            command.extend(("--allow-prerelease", f"toolframe-sdk=={expected}"))
+        run(*command)
+
+    directory = args.selection.resolve() if args.selection else output / "selection"
+    if not args.selection:
+        if expected is None:
+            # Test-only dependencies cannot lower the newest SDK supported by the worker.
+            runtime = output / "worker-selection"
+            resolve(runtime, candidates, [requirement])
+            snapshot = json.loads((runtime / "selection.json").read_text())
+            expected = Version(snapshot["packages"]["toolframe-sdk"]["version"])
+        requirements = [
+            f"toolframe-sdk=={expected}",
+            *development_requirements(document),
+        ]
+        extras = test_extras(project)
+        if extras:
+            requirements.append(f"{project['name']}[{','.join(extras)}]")
+        resolve(directory, [*candidates, *test_wheels], requirements)
+    constraints = output / "wheel-constraints.txt"
+    command = [
+        sys.executable,
+        helper,
+        "verify",
+        "--directory",
+        directory,
+        "--wheel-constraints",
+        constraints,
+    ]
+    for path in [*candidates, *test_wheels]:
+        command.extend(("--candidate-wheel", path))
+    run(*command)
+    snapshot = json.loads((directory / "selection.json").read_text())
+    report["selection"] = snapshot
+    if {path.name for path in [*candidates, *test_wheels]} != {
+        item["filename"] for item in snapshot["candidates"]
+    }:
+        raise ValueError("Supply the same candidate wheels used by the selection")
+    # A test wheel may also be a transitive worker dependency. Bind its verified
+    # bytes in both environments without adding test-only packages to the worker.
+    candidate_names = {}
+    for item in snapshot["candidates"]:
+        name, version, _, _ = parse_wheel_filename(item["filename"])
+        if (name, version) != (item["name"], Version(item["version"])):
+            raise ValueError(f"Candidate filename differs from wheel metadata: {name}")
+        candidate_names[item["filename"]] = name
+    with constraints.open("a") as file:
+        for path in [*candidates, *test_wheels]:
+            file.write(f"{candidate_names[path.name]} @ {path.as_uri()}\n")
+    version = (
+        parse_wheel_filename(args.sdk_wheel.name)[1]
+        if local_sdk
+        else Version(snapshot["packages"]["toolframe-sdk"]["version"])
+    )
+    if args.sdk_wheel and args.published_sdk is not None:
+        files = snapshot["packages"]["toolframe-sdk"]["files"]
+        digest = hashlib.sha256(args.sdk_wheel.read_bytes()).hexdigest()
+        matched = [
+            item
+            for item in files
+            if item["filename"] == args.sdk_wheel.name and item["sha256"] == digest
+        ]
+        if len(matched) != 1:
+            raise ValueError("Supplied SDK wheel differs from the PyPI release")
+        report["published_file"] = matched[0]
+    if expected is not None and expected != version:
+        raise ValueError(f"Selection requires SDK {expected}, found {version}")
+    if args.mode == "latest" and not args.sdk_wheel and version.is_prerelease:
+        raise ValueError("Latest compatibility requires a stable SDK release")
+    if not Requirement(requirement).specifier.contains(version, prereleases=True):
+        raise ValueError(f"Selected SDK {version} is outside {requirement}")
+    return version, constraints
+
+
+def check_installed_selection(installed, selection):
+    versions = {name: item["version"] for name, item in selection["packages"].items()}
+    candidates = {item["name"]: item["version"] for item in selection["candidates"]}
+    versions.update(candidates)
+    names = {name for name in installed if in_family(name)} | candidates.keys()
+    for name in sorted(names):
+        if installed.get(name) != versions.get(name):
+            raise ValueError(
+                f"Installed {name}=={installed.get(name)} differs from selection "
+                f"{versions.get(name)}"
+            )
 
 
 SMOKE = r"""
@@ -181,10 +308,11 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--wheel", type=Path)
     parser.add_argument("--sdk-wheel", type=Path)
+    parser.add_argument(
+        "--selection", type=Path, help="Replay a verified PyPI selection directory"
+    )
     parser.add_argument("--dependency-wheel", type=Path, action="append", default=[])
     args = parser.parse_args()
-    if args.published_sdk is not None and args.sdk_wheel:
-        parser.error("--published-sdk resolves the release from the package index")
     project_root = args.project.resolve()
     output = args.output.resolve()
     if output.exists():
@@ -253,10 +381,15 @@ def main():
             "path": str(wheel),
             "sha256": hashlib.sha256(wheel.read_bytes()).hexdigest(),
         }
+        expected_sdk, verified_constraints = select_dependencies(
+            args, wheel, requirement, minimum, document, output, report, run
+        )
         runtime = output / "runtime"
         run("uv", "venv", "--python", sys.executable, runtime)
         python = runtime / "bin/python"
-        sdk = [selected, *([str(args.sdk_wheel.resolve())] if args.sdk_wheel else [])]
+        sdk = [selected]
+        if args.sdk_wheel and args.published_sdk is None:
+            sdk.append(str(args.sdk_wheel.resolve()))
         run(
             "uv",
             "pip",
@@ -265,6 +398,8 @@ def main():
             "--python",
             python,
             "--upgrade",
+            "--constraint",
+            verified_constraints,
             wheel,
             *sdk,
             "packaging>=25",
@@ -283,6 +418,10 @@ def main():
         ):
             raise ValueError(
                 f"Expected published SDK {args.published_sdk}, installed {sdk_version}"
+            )
+        if Version(sdk_version) != expected_sdk:
+            raise ValueError(
+                f"Expected selected SDK {expected_sdk}, installed {sdk_version}"
             )
         constraint = output / "sdk-constraint.txt"
         constraint.write_text(f"toolframe-sdk=={sdk_version}\n")
@@ -308,9 +447,7 @@ def main():
         )
         report["smoke"] = smoke
         requirements = development_requirements(document)
-        extras = sorted(
-            set(project.get("optional-dependencies", {})) - {"operator", "tracing"}
-        )
+        extras = test_extras(project)
         tested_wheel = str(wheel) + ("[" + ",".join(extras) + "]" if extras else "")
         dependency_wheels = [path.resolve() for path in args.dependency_wheel]
         report["dependency_wheels"] = [
@@ -326,6 +463,8 @@ def main():
             python,
             "--constraint",
             constraint,
+            "--constraint",
+            verified_constraints,
             tested_wheel,
             *requirements,
             *dependency_wheels,
@@ -353,6 +492,7 @@ def main():
             raise ValueError(
                 f"Test dependencies changed the SDK from {sdk_version} to {test_sdk}"
             )
+        check_installed_selection(installed, report["selection"])
         check_package_tests(project_root, python, output, report, run)
         report["passed"] = True
     finally:
