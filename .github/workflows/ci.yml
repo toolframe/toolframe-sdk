@@ -53,6 +53,14 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           overwrite: true
+      - name: Retain the tested artifact hashes and frozen SDK selection
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: sdk-validation-${{ github.sha }}
+          path: ${{ runner.temp }}/sdk-dist/evidence/
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
 
   macos:
     name: Python 3.14.7 / macos-15
@@ -79,5 +87,14 @@ jobs:
         with:
           name: sdk-frozen-consumer-${{ github.sha }}
           path: ${{ runner.temp }}/sdk-fixture
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: sdk-validation-${{ github.sha }}
+          path: ${{ runner.temp }}/sdk-evidence
+      - name: Check the archives against the Linux validation evidence
+        shell: bash
+        run: |
+          (cd "$RUNNER_TEMP/sdk-dist" && shasum -a 256 -- *.whl *.tar.gz) | cmp - "$RUNNER_TEMP/sdk-evidence/sdk.sha256"
+          (cd "$RUNNER_TEMP/sdk-fixture" && shasum -a 256 -- *.whl) | cmp - "$RUNNER_TEMP/sdk-evidence/fixture.sha256"
       - name: Install the candidate and invoke the frozen plugin worker
         run: bash scripts/check-installed.sh "$RUNNER_TEMP/sdk-dist/"*.whl "$RUNNER_TEMP/sdk-fixture/"*.whl
