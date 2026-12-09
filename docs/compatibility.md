@@ -78,7 +78,7 @@ compares the wheel's plugin entry points with the names and values declared in
 The report records the resolved SDK and dependencies alongside the test results.
 If a consumer's declared range excludes the release, the report records the skip.
 The run retains the plugin commit alongside its results. To exercise a release
-locally, use `--published-sdk 0.4.1` in place of `--mode latest`.
+locally, use `--published-sdk 0.4.2` in place of `--mode latest`.
 
 SDK distribution validation builds the frozen 0.4 consumer once, then installs
 and invokes that exact wheel with SDK 0.4.0 and the candidate SDK wheel. The
