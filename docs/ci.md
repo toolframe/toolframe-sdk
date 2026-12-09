@@ -21,7 +21,7 @@ created sdist. The script then:
    environment, runs `uv pip check`, and checks every SDK module, version, typing
    marker, Pydantic contracts, JSON Schema validation and the worker CLI.
 4. Builds the frozen SDK 0.4 consumer once and invokes its worker with both
-   SDK 0.4.0 and the freshly built SDK.
+   the verified PyPI wheel for SDK 0.4.0 and the freshly built SDK.
 
 The installed-wheel checks run outside the source checkout using Python `-I`.
 They do not install dev tools or optional provider HTTP libraries into that
@@ -57,14 +57,18 @@ bash -n scripts/validate.sh && bash -n scripts/check-installed.sh
 ## GitHub Actions
 
 `ci.yml` runs on pushes to `main`, pull requests, manual dispatch and reusable
-workflow calls. On Ubuntu 24.04 it runs the full local validation with
-`--with-fixture`. This checks lint and formatting, executes the complete test
-suite and retains two artifacts for seven days. The SDK wheel and sdist are in
-`sdk-distributions-ubuntu-24.04-<commit SHA>`. The frozen consumer wheel is in
-`sdk-frozen-consumer-<commit SHA>`.
+workflow calls. Ubuntu 24.04 runs the full local validation with
+`--with-fixture`. The run retains these artifacts for seven days.
 
-The macOS 15 job downloads both artifacts from that run. It installs the SDK
-wheel with the platform's runtime dependencies, checks imports and the CLI, and
+| Artifact suffix is the triggering commit SHA | Contents |
+| --- | --- |
+| `sdk-distributions-ubuntu-24.04-<SHA>` | Candidate SDK wheel and sdist |
+| `sdk-frozen-consumer-<SHA>` | Frozen consumer wheel used for both worker checks |
+| `sdk-validation-<SHA>` | SHA-256 records for all three archives and a replayable PyPI selection for the 0.4.0 floor |
+
+The macOS 15 job compares all three archive hashes with Ubuntu's validation
+record. It installs the candidate SDK wheel with the platform's runtime
+dependencies, checks imports and the CLI, and
 invokes the frozen consumer through a real worker subprocess. Both jobs check
 out the triggering SHA, use Python 3.14.7 and have a 15-minute timeout.
 

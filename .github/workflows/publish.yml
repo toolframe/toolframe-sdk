@@ -50,15 +50,52 @@ jobs:
         with:
           name: sdk-distributions-ubuntu-24.04-${{ github.sha }}
           path: dist/
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: sdk-validation-${{ github.sha }}
+          path: ${{ runner.temp }}/sdk-evidence
+      - name: Require the exact validated distributions
+        shell: bash
+        working-directory: dist
+        run: |
+          test "$(find . -mindepth 1 -maxdepth 1 | wc -l)" -eq 2
+          shasum -a 256 -- *.whl *.tar.gz | cmp - "$RUNNER_TEMP/sdk-evidence/sdk.sha256"
       - name: Publish with a Trusted Publisher
         uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # v1.14.2
         with:
           packages-dir: dist/
           repository-url: https://upload.pypi.org/legacy/
 
+  verify-publication:
+    name: Verify published SDK archives
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: sdk-validation-${{ github.sha }}
+          path: ${{ runner.temp }}/sdk-evidence
+      - name: Compare both PyPI files to the validated release
+        shell: bash
+        run: |
+          python3 scripts/published_sdk.py --version "${GITHUB_REF_NAME#v}" \
+            --checksums "$RUNNER_TEMP/sdk-evidence/sdk.sha256" --output "$RUNNER_TEMP/published"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: sdk-published-${{ github.sha }}
+          path: ${{ runner.temp }}/published/
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
   downstream:
     name: Published SDK / ${{ matrix.plugin }}
-    needs: publish
+    needs: verify-publication
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -96,6 +133,10 @@ jobs:
           repository: ${{ github.repository_owner }}/${{ matrix.plugin }}
           path: plugin
           persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: sdk-published-${{ github.sha }}
+          path: ${{ runner.temp }}/published
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: '3.14.7'
@@ -117,7 +158,8 @@ jobs:
           git -C plugin rev-parse HEAD > "$RUNNER_TEMP/plugin-commit.txt"
           uv run --no-project --python 3.14.7 --with 'packaging>=25' python \
             scripts/check_plugin_compatibility.py --project plugin \
-            --published-sdk "${RELEASE_TAG#v}" --output "$RUNNER_TEMP/downstream"
+            --published-sdk "${RELEASE_TAG#v}" --sdk-wheel "$RUNNER_TEMP/published/"*.whl \
+            --output "$RUNNER_TEMP/downstream"
           tested=$(jq -er '
             if .passed == true then "true"
             elif .passed == false and .skipped then "false"
@@ -139,5 +181,6 @@ jobs:
             ${{ runner.temp }}/downstream/report.json
             ${{ runner.temp }}/downstream/pytest.xml
             ${{ runner.temp }}/downstream/coverage.json
+            ${{ runner.temp }}/downstream/selection/
           if-no-files-found: warn
           retention-days: 14

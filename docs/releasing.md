@@ -39,14 +39,25 @@ repository access token is needed.
 
 After the release commit and matching tag are available remotely, manually run
 `publish.yml` at the matching `v<project.version>` tag to publish to PyPI.
-A branch or mismatched tag is rejected. Downloaded files are the artifacts from
-that run; the publishing job does not rebuild them. Published files cannot be
-replaced under the same version.
+A branch or mismatched tag is rejected. Before upload the publishing job
+compares the complete wheel and sdist set with the hashes from that run's
+validation. Published files cannot be replaced under the same version.
 
-After upload, read-only downstream jobs build wheels from the public plugins'
-default branches and install the exact PyPI SDK release declared by the tag.
-Each job records the plugin revision, supported range, and test results.
+After upload, a read-only job downloads both PyPI archives and verifies them
+against the validation hashes and PyPI metadata. Its `sdk-published-<SHA>`
+artifact includes the public files and their URLs and SHA-256 values.
+The 17 public consumer jobs then build each plugin's default branch and install
+the hash-verified PyPI SDK wheel. Each job records the plugin revision,
+supported range, dependency selection and test results.
 Rerun failed downstream jobs to retry verification after a successful upload.
+
+To repeat the public archive comparison using `sdk.sha256` from the matching
+`sdk-validation-<SHA>` artifact:
+
+```sh
+python scripts/published_sdk.py --version 0.4.2 --checksums sdk.sha256 \
+  --output build/published-0.4.2
+```
 
 After PyPI publication, verify a clean installation:
 

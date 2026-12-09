@@ -16,6 +16,12 @@ inputs:
   dependency-wheel:
     description: Optional explicit test dependency wheel
     default: ''
+  selection:
+    description: Optional verified selection directory from an earlier run
+    default: ''
+  sdk-wheel:
+    description: Optional explicit SDK candidate wheel
+    default: ''
 runs:
   using: composite
   steps:
@@ -27,6 +33,8 @@ runs:
         COMPAT_OUTPUT: ${{ inputs.output }}
         COMPAT_WHEEL: ${{ inputs.wheel }}
         COMPAT_DEPENDENCY_WHEEL: ${{ inputs.dependency-wheel }}
+        COMPAT_SELECTION: ${{ inputs.selection }}
+        COMPAT_SDK_WHEEL: ${{ inputs.sdk-wheel }}
       run: |
         args=()
         if [[ -n "$COMPAT_WHEEL" ]]; then
@@ -34,6 +42,12 @@ runs:
         fi
         if [[ -n "$COMPAT_DEPENDENCY_WHEEL" ]]; then
           args+=(--dependency-wheel "$COMPAT_DEPENDENCY_WHEEL")
+        fi
+        if [[ -n "$COMPAT_SELECTION" ]]; then
+          args+=(--selection "$COMPAT_SELECTION")
+        fi
+        if [[ -n "$COMPAT_SDK_WHEEL" ]]; then
+          args+=(--sdk-wheel "$COMPAT_SDK_WHEEL")
         fi
         uv run --no-project --with 'packaging>=25' python \
           "$COMPAT_ACTION_PATH/../../../scripts/check_plugin_compatibility.py" \

@@ -6,6 +6,8 @@ import subprocess
 import sys
 from importlib import metadata
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 
@@ -14,7 +16,8 @@ SPEC = importlib.util.spec_from_file_location(
     Path(__file__).resolve().parents[1] / "scripts/check_plugin_compatibility.py",
 )
 compatibility = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(compatibility)
+with patch.object(sys, "path", [str(Path(SPEC.origin).parent), *sys.path]):
+    SPEC.loader.exec_module(compatibility)
 
 
 @pytest.mark.parametrize("minimum", ["0.4.0", "0.4.1"])
@@ -154,9 +157,18 @@ def test_explicit_prerelease_in_range_stays_exact_for_worker_and_package_tests(
         ],
     )
 
+    monkeypatch.setattr(
+        compatibility,
+        "select_dependencies",
+        lambda *args: (
+            compatibility.Version("0.4.2rc1"),
+            tmp_path / "pypi-constraints.txt",
+        ),
+    )
+
     def run(argv, **kwargs):
         stdout = ""
-        if argv[:3] == ["uv", "pip", "install"] and "--constraint" not in argv:
+        if argv[:3] == ["uv", "pip", "install"] and "--upgrade" in argv:
             assert "toolframe-sdk==0.4.2rc1" in argv
         if argv[1:3] == ["-I", "-c"]:
             stdout = (
@@ -253,6 +265,15 @@ def test_each_mode_rejects_a_missing_package_test_directory(
         ],
     )
 
+    def select(*args):
+        args[-2]["selection"] = {
+            "packages": {"toolframe-sdk": {"version": "0.4.0"}},
+            "candidates": [],
+        }
+        return compatibility.Version("0.4.0"), tmp_path / "pypi-constraints.txt"
+
+    monkeypatch.setattr(compatibility, "select_dependencies", select)
+
     def run(argv, **kwargs):
         value = ""
         if argv[1:3] == ["-I", "-c"]:
@@ -266,3 +287,162 @@ def test_each_mode_rejects_a_missing_package_test_directory(
         compatibility.main()
     report = json.loads((output / "report.json").read_text())
     assert report["passed"] is False and report["passed_package_tests"] == 0
+
+
+@pytest.mark.parametrize("mode", ["minimum", "latest"])
+def test_worker_selects_its_endpoint_before_test_dependencies(tmp_path, mode):
+    wheel = tmp_path / "consumer-1.0-py3-none-any.whl"
+    peer = tmp_path / "toolframe_peer-0.2-py3-none-any.whl"
+    args = SimpleNamespace(
+        mode=mode,
+        sdk_wheel=None,
+        dependency_wheel=[peer],
+        published_sdk=None,
+        selection=None,
+    )
+    requirement = "toolframe-sdk>=0.4.0,<1"
+    document = {
+        "project": {
+            "name": "consumer",
+            "optional-dependencies": {"http": [], "operator": []},
+        },
+        "dependency-groups": {"dev": ["toolframe-peer>=0.1", "pytest"]},
+    }
+    version = "0.4.2" if mode == "latest" else "0.4.0"
+    calls = []
+
+    def run(*cmd):
+        calls.append(list(cmd))
+        if cmd[2] == "resolve":
+            directory = cmd[cmd.index("--output") + 1]
+            directory.mkdir()
+            record = {
+                "packages": {
+                    "toolframe-sdk": {
+                        "version": version,
+                        "files": [
+                            {"filename": f"toolframe_sdk-{version}-py3-none-any.whl"}
+                        ],
+                    }
+                },
+                "candidates": [
+                    {"name": "consumer", "version": "1.0", "filename": wheel.name},
+                    {"name": "toolframe-peer", "version": "0.2", "filename": peer.name},
+                ],
+            }
+            (directory / "selection.json").write_text(json.dumps(record))
+        else:
+            cmd[cmd.index("--wheel-constraints") + 1].write_text("sdk-constraint\n")
+
+    report = {}
+    chosen, constraints = compatibility.select_dependencies(
+        args, wheel, requirement, "0.4.0", document, tmp_path, report, run
+    )
+    if mode == "latest":
+        assert calls[0][-2:] == ["--requirement", requirement]
+        assert peer not in calls[0] and "pytest" not in calls[0]
+        previous = (
+            tmp_path / "worker-selection/wheels/toolframe_sdk-0.4.2-py3-none-any.whl"
+        )
+        assert calls[-2][calls[-2].index("--published-wheel") + 1] == previous
+    else:
+        assert "--published-wheel" not in calls[-2]
+    assert calls[-2][2] == "resolve" and calls[-1][2] == "verify"
+    assert f"toolframe-sdk=={version}" in calls[-2]
+    assert peer in calls[-2] and "consumer[http]" in calls[-2]
+    assert "toolframe-peer>=0.1" in calls[-2] and "pytest" in calls[-2]
+    assert chosen == compatibility.Version(version)
+    assert f"toolframe-peer @ {peer.as_uri()}" in constraints.read_text()
+    assert report["selection"]["packages"]["toolframe-sdk"]["version"] == version
+
+
+def test_publication_requires_the_pypi_file_even_during_replay(tmp_path):
+    wheel = tmp_path / "toolframe_consumer-0.1-py3-none-any.whl"
+    sdk = tmp_path / "toolframe_sdk-0.4.2-py3-none-any.whl"
+    sdk.write_bytes(b"unverified build of the same version")
+    replay = tmp_path / "selection"
+    replay.mkdir()
+    record = {
+        "packages": {
+            "toolframe-sdk": {
+                "version": "0.4.2",
+                "files": [{"filename": sdk.name, "sha256": "0" * 64}],
+            }
+        },
+        "candidates": [
+            {"name": "toolframe-consumer", "version": "0.1", "filename": wheel.name}
+        ],
+    }
+    (replay / "selection.json").write_text(json.dumps(record))
+    args = SimpleNamespace(
+        mode=None,
+        sdk_wheel=sdk,
+        dependency_wheel=[],
+        published_sdk=compatibility.Version("0.4.2"),
+        selection=replay,
+    )
+
+    def verify_only(*cmd):
+        assert cmd[2] == "verify" and sdk not in cmd
+
+    with pytest.raises(ValueError, match="differs from the PyPI release"):
+        compatibility.select_dependencies(
+            args,
+            wheel,
+            "toolframe-sdk>=0.4.0,<1",
+            "0.4.0",
+            {"project": {"name": "toolframe-consumer"}},
+            tmp_path,
+            {},
+            verify_only,
+        )
+    record["candidates"].append({"filename": "another.whl", "name": "peer"})
+    (replay / "selection.json").write_text(json.dumps(record))
+    with pytest.raises(ValueError, match="same candidate wheels"):
+        compatibility.select_dependencies(
+            args,
+            wheel,
+            "toolframe-sdk>=0.4.0,<1",
+            "0.4.0",
+            {"project": {"name": "toolframe-consumer"}},
+            tmp_path,
+            {},
+            verify_only,
+        )
+
+
+@pytest.mark.parametrize(
+    "installed",
+    [
+        {"example": "1.0", "toolframe-sdk": "0.4.1"},
+        {"example": "1.0", "toolframe-sdk": "0.4.2", "fastapi-cordis": "1.0"},
+        {"toolframe-sdk": "0.4.2"},
+    ],
+)
+def test_installed_family_and_candidate_versions_must_match_the_manifest(installed):
+    snapshot = {
+        "packages": {"toolframe-sdk": {"version": "0.4.2"}},
+        "candidates": [{"name": "example", "version": "1.0"}],
+    }
+    with pytest.raises(ValueError, match="differs from selection"):
+        compatibility.check_installed_selection(installed, snapshot)
+
+
+@pytest.mark.parametrize(
+    "name,version", [("another-plugin", "0.1"), ("toolframe-demo", "0.2")]
+)
+def test_probe_rejects_a_candidate_from_a_different_project_or_version(
+    tmp_path, name, version
+):
+    wheel = tmp_path / "toolframe_demo-0.1-py3-none-any.whl"
+    with pytest.raises(ValueError, match="differs from the plugin checkout"):
+        compatibility.select_dependencies(
+            None,
+            wheel,
+            "toolframe-sdk>=0.4.0,<1",
+            "0.4.0",
+            {"project": {"name": name, "version": version}},
+            tmp_path,
+            {},
+            None,
+        )
