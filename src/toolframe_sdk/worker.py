@@ -7,12 +7,10 @@ import asyncio
 import contextlib
 import importlib.resources
 import logging
-import os
-import sys
 import time
 
+from ._stdio import open_protocol_streams
 from .contracts import (
-    MAX_FRAME_BYTES,
     OwnedResource,
     PluginDefinition,
     PluginError,
@@ -210,18 +208,7 @@ class Worker:
 
 
 async def run(entrypoint):
-    loop = asyncio.get_running_loop()
-    reader = asyncio.StreamReader(limit=MAX_FRAME_BYTES)
-    await loop.connect_read_pipe(
-        lambda: asyncio.StreamReaderProtocol(reader), sys.stdin.buffer
-    )
-    # Duplicate the protocol FD, then send accidental print()/library stdout to stderr.
-    protocol_output = os.fdopen(os.dup(sys.stdout.fileno()), "wb", buffering=0)
-    os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
-    transport, protocol = await loop.connect_write_pipe(
-        lambda: asyncio.streams.FlowControlMixin(loop=loop), protocol_output
-    )
-    writer = asyncio.StreamWriter(transport, protocol, None, loop)
+    reader, writer = await open_protocol_streams()
     worker = Worker(entrypoint)
     peer = RpcPeer(reader, writer, worker.handle)
     worker.peer = peer
