@@ -98,3 +98,17 @@ jobs:
           (cd "$RUNNER_TEMP/sdk-fixture" && shasum -a 256 -- *.whl) | cmp - "$RUNNER_TEMP/sdk-evidence/fixture.sha256"
       - name: Install the candidate and invoke the frozen plugin worker
         run: bash scripts/check-installed.sh "$RUNNER_TEMP/sdk-dist/"*.whl "$RUNNER_TEMP/sdk-fixture/"*.whl
+
+  windows-worker:
+    name: Windows x64 worker RPC and lifecycle
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7
+        with:
+          version: '0.12.8'
+          enable-cache: false
+      - run: uv run --locked --python 3.14.7 pytest -q tests/test_rpc.py tests/test_worker.py
