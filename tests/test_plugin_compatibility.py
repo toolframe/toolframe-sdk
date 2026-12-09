@@ -317,7 +317,14 @@ def test_worker_selects_its_endpoint_before_test_dependencies(tmp_path, mode):
             directory = cmd[cmd.index("--output") + 1]
             directory.mkdir()
             record = {
-                "packages": {"toolframe-sdk": {"version": version}},
+                "packages": {
+                    "toolframe-sdk": {
+                        "version": version,
+                        "files": [
+                            {"filename": f"toolframe_sdk-{version}-py3-none-any.whl"}
+                        ],
+                    }
+                },
                 "candidates": [
                     {"name": "consumer", "version": "1.0", "filename": wheel.name},
                     {"name": "toolframe-peer", "version": "0.2", "filename": peer.name},
@@ -334,6 +341,12 @@ def test_worker_selects_its_endpoint_before_test_dependencies(tmp_path, mode):
     if mode == "latest":
         assert calls[0][-2:] == ["--requirement", requirement]
         assert peer not in calls[0] and "pytest" not in calls[0]
+        previous = (
+            tmp_path / "worker-selection/wheels/toolframe_sdk-0.4.2-py3-none-any.whl"
+        )
+        assert calls[-2][calls[-2].index("--published-wheel") + 1] == previous
+    else:
+        assert "--published-wheel" not in calls[-2]
     assert calls[-2][2] == "resolve" and calls[-1][2] == "verify"
     assert f"toolframe-sdk=={version}" in calls[-2]
     assert peer in calls[-2] and "consumer[http]" in calls[-2]

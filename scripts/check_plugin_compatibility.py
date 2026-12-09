@@ -16,7 +16,7 @@ from xml.etree import ElementTree
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name, parse_wheel_filename
 from packaging.version import Version
-from pypi_selection import in_family
+from pypi_selection import in_family, native_wheel
 
 
 def sdk_requirement(project):
@@ -100,26 +100,31 @@ def select_dependencies(
             raise ValueError("Supplied SDK wheel differs from the selected endpoint")
         expected = supplied
 
-    def resolve(directory, inputs, requirements):
+    def resolve(directory, inputs, requirements, public_sdk=None):
         command = [sys.executable, helper, "resolve", "--output", directory]
         for path in inputs:
             command.extend(("--candidate-wheel", path))
         for item in requirements:
             command.extend(("--requirement", item))
-        if args.published_sdk is not None and args.sdk_wheel:
-            command.extend(("--published-wheel", args.sdk_wheel.resolve()))
+        if public_sdk is not None:
+            command.extend(("--published-wheel", public_sdk))
         if expected is not None and expected.is_prerelease:
             command.extend(("--allow-prerelease", f"toolframe-sdk=={expected}"))
         run(*command)
 
     directory = args.selection.resolve() if args.selection else output / "selection"
     if not args.selection:
+        public_sdk = (
+            args.sdk_wheel.resolve() if args.published_sdk and args.sdk_wheel else None
+        )
         if expected is None:
             # Test-only dependencies cannot lower the newest SDK supported by the worker.
             runtime = output / "worker-selection"
             resolve(runtime, candidates, [requirement])
             snapshot = json.loads((runtime / "selection.json").read_text())
-            expected = Version(snapshot["packages"]["toolframe-sdk"]["version"])
+            package = snapshot["packages"]["toolframe-sdk"]
+            expected = Version(package["version"])
+            public_sdk = native_wheel(runtime, "toolframe-sdk", package)
         requirements = [
             f"toolframe-sdk=={expected}",
             *development_requirements(document),
@@ -127,7 +132,7 @@ def select_dependencies(
         extras = test_extras(project)
         if extras:
             requirements.append(f"{project['name']}[{','.join(extras)}]")
-        resolve(directory, [*candidates, *test_wheels], requirements)
+        resolve(directory, [*candidates, *test_wheels], requirements, public_sdk)
     constraints = output / "wheel-constraints.txt"
     command = [
         sys.executable,
