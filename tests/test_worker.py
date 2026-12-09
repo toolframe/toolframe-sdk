@@ -66,7 +66,9 @@ plugin = PluginDefinition(authorization=AuthorizationSpec(), id="example", facto
         process.stdin.close()
         await asyncio.wait_for(process.wait(), 5)
         assert (tmp_path / "closed").read_text() == "disposed"
-        stderr = (await process.stderr.read()).decode().split("\n")
+        stderr = (
+            (await process.stderr.read()).replace(b"\r\n", b"\n").decode().split("\n")
+        )
         assert "library stdout is a log" in stderr
         prefix = "\x1e" if options is not None else ""
         logs = [
