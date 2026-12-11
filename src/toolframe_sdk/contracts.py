@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 PROTOCOL_VERSION = 1
 MAX_FRAME_BYTES = 1024 * 1024
 Identifier = str
+_PLUGIN_ID_PATTERN = r"^[a-z][a-z0-9-]{0,63}$"
 
 
 def digest(value: Any) -> str:
@@ -208,7 +209,7 @@ class StoreSchema(Contract):
 
 
 class PluginDefinition(Contract):
-    id: str = Field(pattern=r"^[a-z][a-z0-9-]{0,63}$")
+    id: str = Field(pattern=_PLUGIN_ID_PATTERN)
     api_version: Literal[1] = PROTOCOL_VERSION
     factory: str
     authorization: AuthorizationSpec

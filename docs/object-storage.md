@@ -41,8 +41,9 @@ its objects automatically.
 
 No public bucket, filesystem path, presigned URL or arbitrary file-serving route
 is returned. Business plugins decide which objects a visitor may access. Plugins
-are trusted Python code; the scoping contract is not an OS sandbox. AWS environment
-credentials inherited by workers must be treated as application-level credentials.
+are trusted Python code; the scoping contract is not an OS sandbox. Unprefixed AWS
+credentials inherited by workers are application-scoped. An S3 provider can use
+its own identity through [plugin-scoped AWS sessions](aws.md).
 
 ## Transfers and limits
 

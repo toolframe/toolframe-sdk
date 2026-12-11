@@ -21,6 +21,7 @@ def main() -> None:
     assert installed_path.is_relative_to(Path(sys.prefix).resolve()), installed_path
 
     for module in (
+        "aws",
         "contracts",
         "http",
         "logging",
@@ -31,6 +32,7 @@ def main() -> None:
         "tracing",
     ):
         importlib.import_module(f"toolframe_sdk.{module}")
+    assert importlib.util.find_spec("boto3") is None, "Base SDK must not install Boto3"
     assert not any(name.startswith("opentelemetry") for name in sys.modules)
     assert importlib.util.find_spec("opentelemetry") is None, (
         "Base SDK must not install tracing dependencies"

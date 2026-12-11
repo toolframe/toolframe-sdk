@@ -16,6 +16,7 @@ dependencies = ["toolframe-sdk>=0.4.0,<1"]
 ```
 
 Plugins using the Web contracts introduced in SDK 0.4.1 use `>=0.4.1,<1`.
+Plugins using [plugin-scoped AWS sessions](aws.md) declare `toolframe-sdk[aws]>=0.4.3,<1`.
 The upper bound excludes a future 1.0 release; it does not require upgrading any
 package to 1.0. A minimum must be verified, not inferred from a successful test
 against a newer SDK. Security fixes can require a higher minimum. Private
