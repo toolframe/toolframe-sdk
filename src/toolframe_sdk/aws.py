@@ -12,11 +12,15 @@ if TYPE_CHECKING:
     from boto3 import Session
 
 
+class PluginAwsIdentityError(ValueError):
+    """An explicit AWS identity setting error safe to display to an operator."""
+
+
 def session_for_plugin(plugin_id: str) -> Session:
     """Create a Boto3 session using the registered plugin's private AWS settings.
 
     With all four settings absent, Boto3 resolves credentials normally.
-    Invalid explicit settings raise ValueError.
+    Invalid explicit settings raise PluginAwsIdentityError.
     """
     if not isinstance(plugin_id, str) or not re.fullmatch(
         _PLUGIN_ID_PATTERN, plugin_id
@@ -33,19 +37,19 @@ def session_for_plugin(plugin_id: str) -> Session:
         value = os.environ.get(prefix + name)
         if value is not None:
             if not value.strip():
-                raise ValueError(f"{prefix}{name} must be nonempty")
+                raise PluginAwsIdentityError(f"{prefix}{name} must be nonempty")
             settings[name] = value
 
     if "AWS_PROFILE" in settings:
         if len(settings) > 1:
             names = ", ".join(prefix + name for name in settings)
-            raise ValueError(f"Cannot combine {names}")
+            raise PluginAwsIdentityError(f"Cannot combine {names}")
         return _profile_session(settings["AWS_PROFILE"], prefix + "AWS_PROFILE")
 
     if settings and not {"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"}.issubset(
         settings
     ):
-        raise ValueError(
+        raise PluginAwsIdentityError(
             f"Explicit AWS credentials require {prefix}AWS_ACCESS_KEY_ID "
             f"and {prefix}AWS_SECRET_ACCESS_KEY"
         )
@@ -80,11 +84,15 @@ def _profile_session(profile: str, source: str) -> Session:
         credentials = session.get_credentials()
     except BotoCoreError, OSError, ValueError:
         # Provider errors can contain profile names or credential_process output.
-        raise ValueError(f"Cannot load AWS credentials from {source}") from None
+        raise PluginAwsIdentityError(
+            f"Cannot load AWS credentials from {source}"
+        ) from None
     # Reading keys from a refreshable provider can make a signed request.
     if credentials is None or (
         not isinstance(credentials, RefreshableCredentials)
         and not (credentials.access_key and credentials.secret_key)
     ):
-        raise ValueError(f"The profile selected by {source} has no usable credentials")
+        raise PluginAwsIdentityError(
+            f"The profile selected by {source} has no usable credentials"
+        )
     return session

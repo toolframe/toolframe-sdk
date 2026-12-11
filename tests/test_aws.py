@@ -2,6 +2,7 @@ import io
 import logging
 import os
 import sys
+import traceback
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
@@ -12,7 +13,7 @@ from botocore.exceptions import ClientError
 from botocore.httpsession import URLLib3Session
 from urllib3.response import HTTPResponse
 
-from toolframe_sdk.aws import session_for_plugin
+from toolframe_sdk.aws import PluginAwsIdentityError, session_for_plugin
 
 PLUGIN_ID = "media--sync"
 PREFIX = "TOOLFRAME_PLUGIN__MEDIA__SYNC__"
@@ -90,7 +91,7 @@ def test_explicit_blank_is_invalid_even_with_ambient_credentials(
     monkeypatch.setenv(ACCESS, "deployment-id")
     monkeypatch.setenv(SECRET, "deployment-secret")
     monkeypatch.setenv(PREFIX + key, empty)
-    with pytest.raises(ValueError, match=PREFIX + key):
+    with pytest.raises(PluginAwsIdentityError, match=PREFIX + key):
         session_for_plugin(PLUGIN_ID)
 
 
@@ -113,6 +114,7 @@ def test_invalid_combinations_report_source_names(monkeypatch, keys):
         monkeypatch.setenv(PREFIX + key, "private-setting")
     with pytest.raises(ValueError) as error:
         session_for_plugin(PLUGIN_ID)
+    assert isinstance(error.value, PluginAwsIdentityError)
     assert PREFIX in str(error.value)
     assert "private-setting" not in str(error.value)
 
@@ -120,8 +122,28 @@ def test_invalid_combinations_report_source_names(monkeypatch, keys):
 def test_invalid_id_cannot_alias_a_registered_owner(monkeypatch):
     monkeypatch.setenv(PREFIX + ACCESS, "owner-id")
     monkeypatch.setenv(PREFIX + SECRET, "owner-secret")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError) as error:
         session_for_plugin("media__sync")
+    assert not isinstance(error.value, PluginAwsIdentityError)
+
+
+@pytest.mark.parametrize("explicit_keys", [False, True])
+@pytest.mark.parametrize("error_type", [ValueError, OSError])
+def test_native_session_errors_keep_their_original_type(
+    monkeypatch, explicit_keys, error_type
+):
+    if explicit_keys:
+        monkeypatch.setenv(PREFIX + ACCESS, "owner-id")
+        monkeypatch.setenv(PREFIX + SECRET, "owner-secret")
+    native_error = error_type("private native detail")
+
+    def fail(**kwargs):
+        raise native_error
+
+    monkeypatch.setattr(boto3, "Session", fail)
+    with pytest.raises(error_type) as error:
+        session_for_plugin(PLUGIN_ID)
+    assert error.value is native_error
 
 
 def test_named_profile_uses_only_its_credentials_and_settings(
@@ -180,7 +202,7 @@ def test_unusable_profile_rejects_all_implicit_sources(
     )
     caplog.set_level(logging.DEBUG)
 
-    with pytest.raises(ValueError, match=PREFIX + PROFILE) as error:
+    with pytest.raises(PluginAwsIdentityError, match=PREFIX + PROFILE) as error:
         session_for_plugin(PLUGIN_ID)
 
     assert "private-profile" not in str(error.value)
@@ -224,9 +246,9 @@ def test_profile_process_errors_keep_provider_output_private(
         f'[profile private-profile]\ncredential_process = "{sys.executable}" "{process}"\n'
     )
     caplog.set_level(logging.DEBUG)
-    with pytest.raises(ValueError, match=PREFIX + PROFILE) as error:
+    with pytest.raises(PluginAwsIdentityError, match=PREFIX + PROFILE) as error:
         session_for_plugin(PLUGIN_ID)
-    assert "provider-secret" not in str(error.value)
+    assert "provider-secret" not in "".join(traceback.format_exception(error.value))
     assert "provider-secret" not in caplog.text
 
 

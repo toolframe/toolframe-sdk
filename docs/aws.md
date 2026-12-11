@@ -39,9 +39,13 @@ settings such as a region fails even if the deployment has working default,
 environment, ECS or EC2 credentials. [Boto3 credential providers](https://docs.aws.amazon.com/boto3/latest/guide/credentials.html)
 
 Blank settings, other combinations and locally unresolvable profiles raise
-`ValueError` during session creation. AWS checks the validity and permissions of
-an explicit key pair on the first signed request. Handle that service error in
-the operation that uses the client.
+`toolframe_sdk.aws.PluginAwsIdentityError` during session creation. This
+`ValueError` subclass identifies settings by name and its message is safe to
+show to operators. Use a plugin-defined message for other AWS or OS errors
+because those exceptions can contain private values.
+
+AWS checks the validity and permissions of an explicit key pair on the first
+signed request. Handle that service error in the operation that uses the client.
 
 Keep all four values out of plugin configuration, descriptors, logs and service
 responses. Each call creates an independent session and leaves the process
