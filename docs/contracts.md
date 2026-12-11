@@ -41,11 +41,29 @@ these bindings at admission. `system.auth.users` controls user administration;
 `system.auth.self` controls the current user's connections. Business plugins keep
 declaring scopes normally and do not validate OIDC tokens themselves.
 
+## Public configuration from the environment
+
+To accept a deployment override, set `"x-toolframe-env": true` on a public,
+top-level snake_case property in `PluginDefinition.config_schema`. Core reads
+`TOOLFRAME_PLUGIN__<ID>__<FIELD>` using uppercase names and one underscore for
+each hyphen in the registered ID. For example, `TOOLFRAME_PLUGIN__IMAGE_INDEX__BATCH_SIZE`
+overrides `batch_size` for `image-index`. Core validates the effective
+configuration and delivers it through `RuntimeContext.config`.
+
+Strings use the supplied text. Boolean, integer and number fields take JSON
+values of their declared type. To opt in a public string array, declare
+`{"type": "array", "items": {"type": "string"}, "x-toolframe-env": true}`.
+Supply a complete JSON array such as `["openid", "profile"]`. It replaces the
+entire configured list. Keep nested objects and policy lists in TOML.
+
 ## Private secrets
 
 Plugins may declare stable `private_secrets` names. Core delivers their retained
 keys through `RuntimeContext.private_secrets`, independently of configuration and
 the database. Keys do not belong in descriptors, config, health, logs or output.
+
+Plugins using AWS read their private credential settings through
+[plugin-scoped AWS sessions](aws.md).
 
 ## Web and background work
 
