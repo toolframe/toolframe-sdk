@@ -7,6 +7,7 @@ import re
 from typing import TYPE_CHECKING
 
 from .contracts import _PLUGIN_ID_PATTERN
+from .plugin_env import PRIVATE_AWS_KEYS, environment_name
 
 if TYPE_CHECKING:
     from boto3 import Session
@@ -26,32 +27,26 @@ def session_for_plugin(plugin_id: str) -> Session:
         _PLUGIN_ID_PATTERN, plugin_id
     ):
         raise ValueError("Expected a registered Toolframe plugin ID")
-    prefix = f"TOOLFRAME_PLUGIN__{plugin_id.upper().replace('-', '_')}__"
+    keys = PRIVATE_AWS_KEYS
+    sources = {key: environment_name(plugin_id, key) for key in keys}
     settings = {}
-    for name in (
-        "AWS_PROFILE",
-        "AWS_ACCESS_KEY_ID",
-        "AWS_SECRET_ACCESS_KEY",
-        "AWS_SESSION_TOKEN",
-    ):
-        value = os.environ.get(prefix + name)
+    for key, source in sources.items():
+        value = os.environ.get(source)
         if value is not None:
             if not value.strip():
-                raise PluginAwsIdentityError(f"{prefix}{name} must be nonempty")
-            settings[name] = value
+                raise PluginAwsIdentityError(f"{source} must be nonempty")
+            settings[key] = value
 
-    if "AWS_PROFILE" in settings:
+    if keys.profile in settings:
         if len(settings) > 1:
-            names = ", ".join(prefix + name for name in settings)
+            names = ", ".join(sources[key] for key in settings)
             raise PluginAwsIdentityError(f"Cannot combine {names}")
-        return _profile_session(settings["AWS_PROFILE"], prefix + "AWS_PROFILE")
+        return _profile_session(settings[keys.profile], sources[keys.profile])
 
-    if settings and not {"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"}.issubset(
-        settings
-    ):
+    if settings and not {keys.access_key_id, keys.secret_access_key}.issubset(settings):
         raise PluginAwsIdentityError(
-            f"Explicit AWS credentials require {prefix}AWS_ACCESS_KEY_ID "
-            f"and {prefix}AWS_SECRET_ACCESS_KEY"
+            f"Explicit AWS credentials require {sources[keys.access_key_id]} "
+            f"and {sources[keys.secret_access_key]}"
         )
 
     import boto3

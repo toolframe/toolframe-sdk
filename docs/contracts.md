@@ -44,11 +44,11 @@ declaring scopes normally and do not validate OIDC tokens themselves.
 ## Public configuration from the environment
 
 To accept a deployment override, set `"x-toolframe-env": true` on a public,
-top-level snake_case property in `PluginDefinition.config_schema`. Core reads
-`TOOLFRAME_PLUGIN__<ID>__<FIELD>` using uppercase names and one underscore for
-each hyphen in the registered ID. For example, `TOOLFRAME_PLUGIN__IMAGE_INDEX__BATCH_SIZE`
-overrides `batch_size` for `image-index`. Core validates the effective
-configuration and delivers it through `RuntimeContext.config`.
+top-level snake_case property in `PluginDefinition.config_schema`. Read the
+value from `context.config` after Core validates the effective configuration.
+Deployment tools can call `toolframe_sdk.plugin_env.environment_name(plugin_id, key)`
+to generate the variable name. For example, `environment_name("image-index", "batch_size")`
+returns `TOOLFRAME_PLUGIN__IMAGE_INDEX__BATCH_SIZE`.
 
 Strings use the supplied text. Boolean, integer and number fields take JSON
 values of their declared type. To opt in a public string array, declare
@@ -62,8 +62,9 @@ Plugins may declare stable `private_secrets` names. Core delivers their retained
 keys through `RuntimeContext.private_secrets`, independently of configuration and
 the database. Keys do not belong in descriptors, config, health, logs or output.
 
-Plugins using AWS read their private credential settings through
-[plugin-scoped AWS sessions](aws.md).
+`toolframe_sdk.plugin_env.PRIVATE_AWS_KEYS` lists the four reserved AWS suffixes.
+In the plugin, call `session_for_plugin(context.plugin_id)` to use the selected
+identity. See [plugin-scoped AWS sessions](aws.md).
 
 ## Web and background work
 
