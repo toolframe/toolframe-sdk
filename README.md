@@ -52,6 +52,7 @@ allow compatible updates under the [compatibility policy](docs/compatibility.md)
 | --- | --- |
 | Declare permissions and resources | [Plugin and worker contracts](docs/contracts.md) |
 | Store data | [SQL](docs/storage.md) · [Objects](docs/object-storage.md) |
+| Use AWS from a plugin | [Plugin-scoped AWS sessions](docs/aws.md) |
 | Build HTML apps or templates | [Web](docs/web.md) · [Authoring helpers](docs/authoring.md) |
 | Run background work and diagnostics | [Tasks](docs/tasks.md) · [Logging](docs/logging.md) · [Tracing](docs/tracing.md) |
 | Test a plugin | [Testkit](https://github.com/toolframe/toolframe-testkit) |
