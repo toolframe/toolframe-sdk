@@ -13,6 +13,8 @@
 Define Toolframe plugins, services and presentation resources in Python.
 The SDK supplies scoped storage clients and the worker protocol shared by Core and providers.
 
+[Toolframe Docs](https://toolframe.github.io/toolframe-docs/) · [Build your first plugin](https://toolframe.github.io/toolframe-docs/sdk/authoring/)
+
 ## Quick start
 
 Use Python 3.14+:
