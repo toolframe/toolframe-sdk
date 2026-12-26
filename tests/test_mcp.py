@@ -257,3 +257,15 @@ def test_read_only_own_wheel_files(tmp_path, monkeypatch):
 def test_invalid_base64(value):
     with pytest.raises(PluginError):
         validate_content(value, "base64")
+
+
+async def test_published_signal_is_distinct_from_catalog_commit():
+    worker = Worker("demo:plugin")
+    worker.plugin = AsyncMock()
+    worker.plugin.published.return_value = {"epoch": "new"}
+    await worker.handle("provider.commit", {"epoch": "new"})
+    worker.plugin.published.assert_not_called()
+    assert await worker.handle("provider.published", {"epoch": "new"}) == {
+        "epoch": "new"
+    }
+    worker.plugin.published.assert_awaited_once_with("new")

@@ -206,6 +206,8 @@ class Worker:
                 )
             elif method == "provider.commit":
                 return await self.plugin.commit(params["epoch"])
+            elif method == "provider.published":
+                return await self.plugin.published(params["epoch"])
             elif method == "provider.abort":
                 return await self.plugin.abort(params["epoch"])
             else:

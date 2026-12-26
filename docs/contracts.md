@@ -118,7 +118,7 @@ The owning worker reads packaged paths under the entry point’s top-level
 regular package. Include the files in the wheel with SHA-256 RECORD entries.
 Use canonical relative paths without symbolic links, dot segments or escapes.
 The default encoding is UTF-8 text. Set `encoding="base64"` for binary data.
-A dynamic read receives `{}` and returns text or canonical Base64 as declared.
+A dynamic fixed-URI read receives `{}` and returns text or canonical Base64.
 Each resource is limited to 256 KiB decoded. Combined worker reports must fit
 the 1 MiB JSON frame. Documents for llms.txt stay separate.
 
@@ -164,3 +164,11 @@ are valid. The host decides how to display the UI.
 Providers pass `epoch` to `RuntimeContext.mcp_access` and the same request
 reference and epoch to `resource_call`. For static reads and prompts pass
 `None` as the method. Only the current Core selection can supply the content.
+
+A provider that reports `mcp_list_changed: true` must keep sessions usable
+across catalog updates. Its `commit(epoch)` selects a prepared catalog.
+Core calls `published(epoch)` separately after admission succeeds. Queue
+notification work there and return immediately. Use the active GET request’s
+opaque reference with `mcp_access` to check visibility before delivery.
+Ignore superseded epochs. A provider without this flag keeps the original
+replacement behavior.

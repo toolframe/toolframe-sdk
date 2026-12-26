@@ -391,6 +391,10 @@ class Plugin:
     async def commit(self, epoch: str):
         return {"epoch": epoch}
 
+    async def published(self, epoch: str):
+        """Queue change hints after Core admits a successfully published cohort."""
+        return {"epoch": epoch}
+
     async def abort(self, epoch: str):
         return {"epoch": epoch}
 
