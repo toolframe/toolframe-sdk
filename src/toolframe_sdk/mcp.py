@@ -6,6 +6,7 @@ import base64
 import binascii
 import importlib
 import re
+from dataclasses import dataclass
 from hashlib import sha256
 from importlib.metadata import entry_points
 from pathlib import Path
@@ -15,7 +16,7 @@ from urllib.parse import unquote
 
 from pydantic import Field, StrictBool, ValidationError, model_validator
 
-from .contracts import Contract, PluginError, Resource
+from .contracts import Contract, PluginDefinition, PluginError, Resource, digest
 from .web import relative_file
 
 if TYPE_CHECKING:
@@ -216,6 +217,56 @@ class McpToolResult(Contract):
     component: dict[str, Any] = Field(alias="_meta")
 
 
+@dataclass(frozen=True)
+class _ToolBinding:
+    """Local fingerprints of the original method and its separate tool projection."""
+
+    service: str
+    method: str
+    version: int
+    method_fields: dict[str, str]
+    tool_fields: dict[str, str]
+
+    def check(self, definition: PluginDefinition, resource: Resource) -> None:
+        path = f"{self.service}/{self.method}"
+        for name in resource.required_scopes:
+            scope = definition.authorization.scopes.get(name)
+            if scope is None or scope.category != "business":
+                raise ValueError(
+                    f"{path}.required_scopes requires {name} to be a business scope"
+                )
+        for key, expected in self.tool_fields.items():
+            if digest(resource.data.get(key)) != expected:
+                raise ValueError(f"{path} tool {key} changed after bind_tool")
+
+        service = definition.services.get(self.service)
+        if service is None:
+            versions = {
+                dep.version
+                for dep in definition.requires.values()
+                if dep.service == self.service
+            }
+            if not versions:
+                raise ValueError(
+                    f"{path} service is missing from services and requires"
+                )
+            if self.version not in versions:
+                raise ValueError(
+                    f"{path} external service version differs from bind_tool"
+                )
+            return
+        if service.version != self.version:
+            raise ValueError(f"{path} service version differs from bind_tool")
+        target = service.methods.get(self.method)
+        if target is None:
+            raise ValueError(f"{path} method is missing from the declared service")
+        for key, expected in self.method_fields.items():
+            if digest(getattr(target, key)) != expected:
+                raise ValueError(
+                    f"{path}.{key} changed after bind_tool. Rebuild the binding."
+                )
+
+
 def bind_tool(
     service: DeclaredService,
     *,
@@ -266,13 +317,34 @@ def bind_tool(
     if ui_uri is not None:
         data["ui_uri"] = ui_uri
     try:
-        return Resource(
+        resource = Resource(
             id=id, kind="mcp.tool", title=title, required_scopes=extra, data=data
         )
     except ValidationError as error:
         issue = error.errors(include_input=False)[0]
         field = ".".join(map(str, issue["loc"])) or "ui_uri"
         raise ValueError(f"{path}.{field} {issue['msg']}") from error
+
+    binding = _ToolBinding(
+        service.name,
+        method,
+        service.spec.version,
+        {key: digest(value) for key, value in target.model_dump().items()},
+        {
+            key: digest(data.get(key))
+            for key in (
+                "service",
+                "method",
+                "input_schema",
+                "output_schema",
+                "result_format",
+            )
+        },
+    )
+    # Keep the check on this instance only. It must not affect the public
+    # Resource fields, equality with handwritten resources or the wire format.
+    object.__setattr__(resource, "_tool_binding", binding)
+    return resource
 
 
 def check_links(resources):

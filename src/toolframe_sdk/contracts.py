@@ -320,6 +320,10 @@ class PluginDefinition(Contract):
                     raise ValueError(
                         f"{location}.required_scopes references an undeclared scope {name}"
                     )
+            if resource.kind == "mcp.tool":
+                binding = getattr(resource, "_tool_binding", None)
+                if binding is not None:
+                    binding.check(self, resource)
             if resource.kind == "dashboard.page" and not resource.required_scopes:
                 raise ValueError("Dashboard pages require explicit scopes")
         if ":" not in self.factory:

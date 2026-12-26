@@ -141,6 +141,19 @@ Use `DeclaredService("notes.api", existing_spec)` from `toolframe_sdk.typed`
 to bind a handwritten `ServiceSpec`. Handwritten resources can appear in the
 same tuple. Each tool ID must be unique within the plugin.
 
+Pass the returned resource directly to `PluginDefinition`. During assembly,
+the SDK checks the local service version and every field of the original
+method, including scopes, descriptions, defaults and nested schemas. It also
+checks the extra scopes against the owner's business scope catalog, including
+when a provider owns the binding. If the method changes, call `bind_tool`
+again with the updated declaration. Explicit tool restrictions are checked
+separately from the original method.
+
+For a service supplied by another plugin, declare a matching `Requirement`
+with the same service name and version. Core resolves the external target.
+The local binding check adds no fields to serialized resources. Handwritten
+resources and dictionaries loaded from the wire keep their existing validation.
+
 ### Restrict a tool
 
 Supply a complete `input_schema` or `output_schema` to narrow the corresponding

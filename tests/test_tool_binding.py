@@ -10,6 +10,7 @@ from toolframe_sdk import (
     AuthorizationSpec,
     MethodSpec,
     PluginDefinition,
+    Requirement,
     Resource,
     ScopeSpec,
     ServiceSpec,
@@ -415,3 +416,155 @@ def test_mcp_output_restriction_applies_to_the_public_content_only():
         "maxItems"
         not in private["properties"]["structuredContent"]["properties"]["items"]
     )
+
+
+@pytest.mark.parametrize(
+    "field, change",
+    [
+        ("audience", {"audience": "internal", "required_scopes": ()}),
+        (
+            "audience",
+            {"audience": "system", "required_scopes": ("system.plugins.read",)},
+        ),
+        ("required_scopes", {"required_scopes": ("books.agent",)}),
+        ("read_only", {"read_only": False}),
+        ("public_api", {"public_api": True}),
+        ("description", {"description": "A different method."}),
+        ("output_schema", {"output_schema": {"type": "integer"}}),
+    ],
+)
+def test_binding_rejects_replaced_target_on_definition(field, change):
+    service = catalog()
+    tool = bind_tool(service, method="browse_tool", id="list")
+    methods = service.spec.methods
+    methods["browse_tool"] = MethodSpec(
+        **(methods["browse_tool"].model_dump() | change)
+    )
+    with pytest.raises(ValueError, match=rf"books\.catalog/browse_tool.*{field}"):
+        definition(service, tool)
+
+
+def test_final_method_must_match_even_when_replaced_with_the_same_name():
+    service = catalog()
+    tool = bind_tool(service, method="browse_tool", id="list")
+    other = catalog(default=5)
+    other.spec.methods["browse_tool"].input_schema["properties"]["limit"]["maximum"] = 6
+    with pytest.raises(ValueError, match=r"books\.catalog/browse_tool.*input_schema"):
+        definition(other, tool)
+    with pytest.raises(ValueError, match=r"books\.catalog/browse_tool.*method"):
+        definition(DeclaredService(SERVICE, ServiceSpec(methods={})), tool)
+    with pytest.raises(ValueError, match=r"books\.catalog/browse_tool.*version"):
+        definition(
+            DeclaredService(
+                SERVICE, ServiceSpec(version=2, methods=service.spec.methods)
+            ),
+            tool,
+        )
+
+
+@pytest.mark.parametrize("field", ["input_schema", "output_schema"])
+def test_binding_detects_in_place_mutation_even_after_deep_copy(field):
+    service = catalog()
+    tool = bind_tool(service, method="browse_tool", id="list").model_copy(deep=True)
+    method = service.spec.methods["browse_tool"]
+    if field == "input_schema":
+        method.input_schema["properties"]["limit"].update(default=5, maximum=6)
+    else:
+        method.output_schema["properties"]["items"]["items"]["required"].append("year")
+    with pytest.raises(ValueError, match=rf"books\.catalog/browse_tool.*{field}"):
+        definition(service, tool)
+
+
+def test_binding_keeps_the_original_contract_separate_from_restricted_schemas():
+    service = catalog()
+    params = deepcopy(service.spec.methods["browse_tool"].input_schema)
+    params["properties"]["limit"].update(maximum=6, default=5)
+    tool = bind_tool(service, method="browse_tool", id="list", input_schema=params)
+    # Equivalent declarations are interchangeable, even with a distinct identity.
+    equivalent = catalog()
+    plugin = definition(equivalent, tool)
+    hand = Resource.model_validate(tool.model_dump())
+    assert plugin == definition(service, hand)
+    assert plugin.model_dump_json() == definition(service, hand).model_dump_json()
+    assert plugin == PluginDefinition.model_validate_json(plugin.model_dump_json())
+    assert set(tool.model_dump()) == {"kind", "id", "title", "required_scopes", "data"}
+    assert set(tool.data) == {
+        "service",
+        "method",
+        "description",
+        "input_schema",
+        "output_schema",
+    }
+    assert tool == hand
+    assert tool.model_dump_json() == hand.model_dump_json()
+    # Matching the tool override is not enough when the method itself changed.
+    equivalent.spec.methods["browse_tool"].input_schema["properties"]["limit"].update(
+        default=5, maximum=6
+    )
+    with pytest.raises(ValueError, match="browse_tool.*input_schema"):
+        definition(equivalent, tool)
+    assert definition(equivalent, hand).resources == (hand,)
+
+
+@pytest.mark.parametrize(
+    "field", ["service", "method", "input_schema", "output_schema"]
+)
+def test_edits_to_a_bound_resource_cannot_retarget_or_bypass_the_binding(field):
+    service = catalog()
+    tool = bind_tool(service, method="browse_tool", id="list")
+    tool.data[field] = {"service": "elsewhere", "method": "browse"}.get(field, {})
+    with pytest.raises(ValueError, match=rf"books\.catalog/browse_tool.*{field}"):
+        definition(service, tool)
+
+
+def test_bound_external_service_requires_a_matching_dependency():
+    service = catalog()
+    tool = bind_tool(service, method="browse_tool", id="list")
+    options = {
+        "id": "reader",
+        "factory": "reader:Reader",
+        "authorization": AuthorizationSpec(),
+        "resources": (tool,),
+    }
+    with pytest.raises(ValueError, match=r"books\.catalog/browse_tool.*service"):
+        PluginDefinition(**options)
+    with pytest.raises(ValueError, match=r"books\.catalog/browse_tool.*version"):
+        PluginDefinition(
+            **options, requires={"books": Requirement(service=SERVICE, version=2)}
+        )
+    external = PluginDefinition(
+        **options, requires={"books": Requirement(service=SERVICE, optional=True)}
+    )
+    assert external.resources == (tool,)
+    assert PluginDefinition.model_validate_json(external.model_dump_json()) == external
+    manual = Resource.model_validate(tool.model_dump())
+    assert PluginDefinition(**(options | {"resources": (manual,)})).resources == (
+        manual,
+    )
+
+
+def test_extra_scopes_check_the_catalog_category_only_for_generated_bindings():
+    service = catalog()
+    tool = bind_tool(
+        service, method="browse_tool", id="list", required_scopes=("books.admin",)
+    )
+    options = {
+        "id": "books",
+        "kind": "provider",
+        "provider_kind": "dashboard",
+        "factory": "books:Catalog",
+        "services": {service.name: service.spec},
+        "authorization": AuthorizationSpec(
+            scopes={
+                "books.read": ScopeSpec(title="Read"),
+                "books.admin": ScopeSpec(title="Administration", category="system"),
+            }
+        ),
+    }
+    with pytest.raises(
+        ValueError,
+        match=r"books\.catalog/browse_tool.*required_scopes.*books.admin.*business",
+    ):
+        PluginDefinition(**options, resources=(tool,))
+    hand = Resource.model_validate(tool.model_dump())
+    assert PluginDefinition(**options, resources=(hand,)).resources == (hand,)
