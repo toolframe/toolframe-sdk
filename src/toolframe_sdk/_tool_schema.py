@@ -27,6 +27,33 @@ _KEYWORDS = {
 }
 
 
+def _declares_null(schema) -> bool:
+    # Inspect explicit alternatives at the result root only. An open schema
+    # makes no promise about nulls. Do not follow references or inspect fields.
+    if not isinstance(schema, dict):
+        return False
+    if "type" in schema:
+        kind = schema["type"]
+        return kind == "null" or (isinstance(kind, list) and "null" in kind)
+    if "const" in schema:
+        return schema["const"] is None
+    if "enum" in schema:
+        return None in schema["enum"]
+    return any(
+        _declares_null(choice)
+        for keyword in ("anyOf", "oneOf")
+        for choice in schema.get(keyword, ())
+    )
+
+
+def check_tool_result(schema: dict, path: str) -> None:
+    if _declares_null(schema):
+        raise ValueError(
+            f"{path} permits a top-level null, which MCP tools cannot return. "
+            "Wrap the optional value in an object field."
+        )
+
+
 def public_output(schema: dict, path: str) -> dict:
     """Extract an inline public result without exporting the component envelope."""
     if schema.get("type") != "object":

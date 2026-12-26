@@ -281,7 +281,7 @@ def bind_tool(
     result_format: Literal["mcp"] | None = None,
 ) -> Resource:
     """Publish one declared business method with optional extra restrictions."""
-    from ._tool_schema import public_output, tool_schema
+    from ._tool_schema import check_tool_result, public_output, tool_schema
     from .typed import _business_scopes
 
     if not isinstance(method, str) or not method:
@@ -299,6 +299,7 @@ def bind_tool(
         raise ValueError(f"{path}.description must be a string")
 
     output = target.output_schema
+    check_tool_result(output, f"{path}.output_schema")
     if result_format is not None:
         if result_format != "mcp":
             raise ValueError(f"{path}.result_format must be 'mcp' when supplied")
@@ -312,6 +313,8 @@ def bind_tool(
         ),
         "output_schema": tool_schema(output, output_schema, f"{path}.output_schema"),
     }
+    if output_schema is not None:
+        check_tool_result(data["output_schema"], f"{path}.output_schema")
     if result_format is not None:
         data["result_format"] = result_format
     if ui_uri is not None:

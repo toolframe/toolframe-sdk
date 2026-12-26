@@ -154,6 +154,16 @@ with the same service name and version. Core resolves the external target.
 The local binding check adds no fields to serialized resources. Handwritten
 resources and dictionaries loaded from the wire keep their existing validation.
 
+### Model a missing result
+
+Service methods may return `None` or `Note | None`. The MCP provider treats a
+top-level null as a failed tool call. `bind_tool` rejects an explicitly nullable
+result at declaration time. To publish a lookup, return an object with a
+nullable field, such as `class Lookup(TypedDict): note: Note | None`. Return
+`{"note": None}` when no note matches. Nullable parameters, nested fields and
+array items remain valid. For an open handwritten output schema, ensure that
+the implementation always returns a non-null result.
+
 ### Restrict a tool
 
 Supply a complete `input_schema` or `output_schema` to narrow the corresponding

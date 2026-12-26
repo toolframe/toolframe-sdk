@@ -568,3 +568,85 @@ def test_extra_scopes_check_the_catalog_category_only_for_generated_bindings():
         PluginDefinition(**options, resources=(tool,))
     hand = Resource.model_validate(tool.model_dump())
     assert PluginDefinition(**options, resources=(hand,)).resources == (hand,)
+
+
+class LookupResult(TypedDict):
+    match: Book | None
+
+
+class Lookup:
+    @business_method(scopes=READ, read_only=True)
+    def find(self, found: bool) -> Book | None:
+        return {"title": "A"} if found else None
+
+    @business_method(scopes=READ, read_only=True)
+    def nothing(self) -> None:
+        return None
+
+    @business_method(scopes=READ, read_only=True)
+    def wrapped(self, query: str | None = None) -> LookupResult:
+        return {"match": self.find(bool(query))}
+
+
+@pytest.mark.parametrize("method", ["find", "nothing"])
+def test_explicit_top_level_null_is_valid_for_services_but_not_generated_tools(method):
+    service = service_from(SERVICE, Lookup)
+    target = definition(service).services[SERVICE].methods[method]
+    validate(target.output_schema, None)
+    with pytest.raises(
+        ValueError,
+        match=rf"books\.catalog/{method}.*output_schema.*null.*object.*field",
+    ):
+        bind_tool(service, method=method, id=method)
+    manual = Resource(
+        id=method,
+        kind="mcp.tool",
+        data={
+            "service": SERVICE,
+            "method": method,
+            "output_schema": target.output_schema,
+        },
+    )
+    assert definition(service, manual).resources == (manual,)
+
+
+def test_nested_nulls_and_nullable_arguments_remain_valid_for_generated_tools():
+    service = service_from(SERVICE, Lookup)
+    tool = bind_tool(service, method="wrapped", id="lookup")
+    assert definition(service, tool).resources == (tool,)
+    validate(tool.data["input_schema"], {"query": None})
+    validate(tool.data["output_schema"], Lookup().wrapped())
+    validate(tool.data["output_schema"], Lookup().wrapped("A"))
+    with pytest.raises(ValidationError):
+        validate(tool.data["output_schema"], None)
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"type": ["object", "null"]},
+        {"anyOf": [{"type": "null"}, {"type": "object"}]},
+        {"oneOf": [{"type": "object"}, {"type": "null"}]},
+        {"const": None},
+        {"enum": [None, "missing"]},
+    ],
+)
+def test_explicit_null_in_a_handwritten_method_also_blocks_binding(schema):
+    method = MethodSpec(audience="business", required_scopes=READ, output_schema=schema)
+    service = DeclaredService(SERVICE, ServiceSpec(methods={"find": method}))
+    with pytest.raises(ValueError, match="find.*output_schema.*null"):
+        bind_tool(service, method="find", id="find")
+
+
+def test_tool_output_override_cannot_declare_null_for_an_open_method():
+    service = DeclaredService(
+        SERVICE,
+        ServiceSpec(
+            methods={
+                "find": MethodSpec(audience="business", required_scopes=READ),
+            }
+        ),
+    )
+    assert bind_tool(service, method="find", id="legacy").data["output_schema"] == {}
+    with pytest.raises(ValueError, match="find.*output_schema.*null"):
+        bind_tool(service, method="find", id="find", output_schema={"type": "null"})
