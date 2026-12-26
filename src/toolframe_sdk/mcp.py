@@ -11,6 +11,7 @@ from importlib.metadata import entry_points
 from pathlib import Path
 from string import Formatter
 from typing import Annotated, Any, Literal
+from urllib.parse import unquote
 
 from pydantic import Field, StrictBool, model_validator
 
@@ -75,6 +76,87 @@ class McpResourceData(_Source):
         return self
 
 
+_VARIABLE = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_]{0,63})\}")
+_SEGMENT = re.compile(r"(?:[a-zA-Z0-9_.~-]|%[0-9a-fA-F]{2})+")
+
+
+class McpResourceTemplateData(Contract):
+    """A business method addressed by an RFC 6570 simple path expansion."""
+
+    name: Name
+    description: Nonempty
+    uri_template: Nonempty = Field(max_length=2048)
+    mime_type: Nonempty
+    encoding: Literal["text", "base64"] = "text"
+    service: Nonempty
+    method: Nonempty
+
+    @model_validator(mode="after")
+    def check(self):
+        scheme, separator, location = self.uri_template.partition("://")
+        if not separator or scheme in {"http", "https", "ui"}:
+            raise ValueError("Use a custom scheme for a resource template")
+        host, *parts = location.split("/")
+        check_uri(f"{scheme}://{host}")
+        names = []
+        for part in parts:
+            if variable := _VARIABLE.fullmatch(part):
+                names.append(variable[1])
+            elif part in {".", ".."} or not re.fullmatch(r"[a-zA-Z0-9_.~-]+", part):
+                raise ValueError("Use literal segments or whole {name} segments")
+        if not 1 <= len(names) <= 16 or len(set(names)) != len(names):
+            raise ValueError("Use one to sixteen distinct template variables")
+        if not re.fullmatch(r"[\w.+-]+/[\w.+-]+", self.mime_type, re.ASCII):
+            raise ValueError("Use a MIME type without parameters")
+        return self
+
+
+def bind_template(template: str, uri: str) -> dict[str, str] | None:
+    """Match a validated declaration and decode each variable exactly once."""
+    if not isinstance(uri, str) or len(uri) > 4096:
+        return None
+    pattern, concrete = template.split("/"), uri.split("/")
+    if len(pattern) != len(concrete):
+        return None
+    values = {}
+    for part, segment in zip(pattern, concrete, strict=True):
+        if not part.startswith("{"):
+            if part != segment:
+                return None
+            continue
+        if not _SEGMENT.fullmatch(segment):
+            return None
+        try:
+            value = unquote(segment, errors="strict")
+        except UnicodeDecodeError:
+            return None
+        if (
+            len(value) > 256
+            or value in {".", ".."}
+            or not value.isprintable()
+            or any(char in value for char in "/\\%?#")
+        ):
+            return None
+        values[part[1:-1]] = value
+    return values
+
+
+def check_template_conflicts(uris, templates):
+    """Reject ambiguous routes before filtering by identity or availability."""
+    patterns = []
+    for template in templates:
+        parts = template.split("/")
+        if any(bind_template(template, uri) is not None for uri in uris):
+            raise ValueError("MCP resource and template overlap")
+        for other in patterns:
+            if len(parts) == len(other) and all(
+                a == b or a.startswith("{") or b.startswith("{")
+                for a, b in zip(parts, other, strict=True)
+            ):
+                raise ValueError("MCP resource templates overlap")
+        patterns.append(parts)
+
+
 class PromptArgument(Contract):
     name: Name
     description: Nonempty
@@ -134,12 +216,15 @@ class McpToolResult(Contract):
 def check_links(resources):
     """Match one tool to one UI inside the same plugin's definition."""
     uris, prompts, links = set(), set(), set()
+    templates = []
     for resource in resources:
         data = resource.data
         if resource.kind == "mcp.resource":
             if data["uri"] in uris:
                 raise ValueError("Duplicate MCP resource URI")
             uris.add(data["uri"])
+        elif resource.kind == "mcp.resource_template":
+            templates.append(data["uri_template"])
         elif resource.kind == "mcp.prompt":
             if data["name"] in prompts:
                 raise ValueError("Duplicate MCP prompt name")
@@ -148,6 +233,7 @@ def check_links(resources):
             if data["ui_uri"] in links:
                 raise ValueError("Each UI must belong to one tool")
             links.add(data["ui_uri"])
+    check_template_conflicts(uris, templates)
     if links != {uri for uri in uris if uri.startswith("ui://")}:
         raise ValueError("UI resources and tools must be paired within their owner")
 

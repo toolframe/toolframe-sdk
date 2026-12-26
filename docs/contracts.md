@@ -107,6 +107,7 @@ Each declaration uses a separate `Resource` with an owner-local ID and
 | Kind | Required fields | Source |
 | --- | --- | --- |
 | `mcp.resource` | `uri`, `name`, `description`, `mime_type` | A packaged `path` or a read-only business `service` and `method` |
+| `mcp.resource_template` | `uri_template`, `name`, `description`, `mime_type` | A read-only business `service` and `method` |
 | `mcp.prompt` | `name`, `description`, `arguments` | A nonempty `messages` list or a read-only business `service` and `method` |
 | `mcp.tool` | `service`, `method` | Optional `input_schema`, `output_schema`, `ui_uri` and `result_format` |
 
@@ -120,6 +121,25 @@ The default encoding is UTF-8 text. Set `encoding="base64"` for binary data.
 A dynamic read receives `{}` and returns text or canonical Base64 as declared.
 Each resource is limited to 256 KiB decoded. Combined worker reports must fit
 the 1 MiB JSON frame. Documents for llms.txt stay separate.
+
+A resource template such as `notes://items/{id}` binds `notes://items/A%201`
+to `{"id": "A 1"}`. Its method returns text or canonical Base64 according to
+`encoding`. Core checks both the resource and method scopes and binds the URI
+again at invocation. A missing optional service hides the template.
+
+Templates use a subset of RFC 6570 simple expansion. Use a fixed lowercase
+scheme and authority and one to sixteen distinct `{name}` path segments.
+Names begin with an ASCII letter or underscore, followed by ASCII letters,
+digits or underscores, up to 64 characters. Literal segments contain only
+ASCII letters, digits and `-._~`. The reserved schemes `ui`, `file`, `data`,
+`javascript`, `http` and `https` are unavailable. A template can contain up to
+2,048 characters. Fixed URIs and templates must never overlap across plugins.
+
+Each variable occupies one nonempty segment. Encode UTF-8 bytes outside the
+unreserved set as `%HH`. Values are decoded once, must be printable and may
+contain up to 256 characters. Dot segments and decoded `/`, `\`, `%`, `?` and
+`#` are invalid. The concrete URI is limited to 4,096 characters. Queries,
+fragments, operators, modifiers and packaged file paths are unsupported.
 
 Each prompt argument declares `name`, `description` and a boolean `required`.
 Static messages have `role` (`user` or `assistant`) and `text`. Use `{name}`

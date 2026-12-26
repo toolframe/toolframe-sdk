@@ -138,6 +138,7 @@ class Resource(Contract):
         "dashboard.page",
         "mcp.tool",
         "mcp.resource",
+        "mcp.resource_template",
         "mcp.prompt",
         "llms.document",
         "web.app",
@@ -159,10 +160,14 @@ class Resource(Contract):
                     "Web resource id must use lowercase letters, digits and hyphens"
                 )
             WebResourceData.model_validate(self.data)
-        elif self.kind in {"mcp.resource", "mcp.prompt"}:
-            from .mcp import McpPromptData, McpResourceData
+        elif self.kind in {"mcp.resource", "mcp.resource_template", "mcp.prompt"}:
+            from .mcp import McpPromptData, McpResourceData, McpResourceTemplateData
 
-            contract = McpResourceData if self.kind == "mcp.resource" else McpPromptData
+            contract = {
+                "mcp.resource": McpResourceData,
+                "mcp.resource_template": McpResourceTemplateData,
+                "mcp.prompt": McpPromptData,
+            }[self.kind]
             contract.model_validate(self.data)
         elif self.kind == "mcp.tool":
             if "prefersBorder" in self.data:
