@@ -142,10 +142,15 @@ class RuntimeContext:
             },
         )
 
-    async def mcp_access(self, access_context):
+    async def mcp_access(self, access_context, *, epoch=None):
         """Resolve a core-issued MCP request credential; MCP providers only."""
         return await self.peer.request(
-            "mcp.access", {"access_context": access_context}, timeout=30
+            "mcp.access",
+            {
+                "access_context": access_context,
+                **({"epoch": epoch} if epoch is not None else {}),
+            },
+            timeout=30,
         )
 
     def object_store(self, alias="objects"):

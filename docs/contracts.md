@@ -93,3 +93,49 @@ Optional [runtime tracing](../docs/tracing.md) connects HTTP and nested plugin c
 through W3C trace context. It is disabled by default and uses the `tracing` extra
 only when explicitly enabled by the host.
 Log export is separately opt-in through `OTEL_LOGS_EXPORTER=otlp`.
+
+## MCP presentations
+
+SDK 0.4.4 adds optional declarations for a provider that implements MCP
+presentation contract 1. An existing tool keeps its service, method, schemas,
+scopes, owned key and ordinary JSON result. Existing definitions and worker
+reports have no new default fields. The SDK has no MCP server dependency.
+
+Each declaration uses a separate `Resource` with an owner-local ID and
+`required_scopes`. Use the following fields in `data`.
+
+| Kind | Required fields | Source |
+| --- | --- | --- |
+| `mcp.resource` | `uri`, `name`, `description`, `mime_type` | A packaged `path` or a read-only business `service` and `method` |
+| `mcp.prompt` | `name`, `description`, `arguments` | A nonempty `messages` list or a read-only business `service` and `method` |
+| `mcp.tool` | `service`, `method` | Optional `input_schema`, `output_schema`, `ui_uri` and `result_format` |
+
+Resource URIs are identifiers with a lowercase scheme, host and optional
+path segments. No fetch or file URI resolution occurs. Names start with an
+ASCII letter or underscore and allow letters, digits, underscores and hyphens.
+The owning worker reads packaged paths under the entry point’s top-level
+regular package. Include the files in the wheel with SHA-256 RECORD entries.
+Use canonical relative paths without symbolic links, dot segments or escapes.
+The default encoding is UTF-8 text. Set `encoding="base64"` for binary data.
+A dynamic read receives `{}` and returns text or canonical Base64 as declared.
+Each resource is limited to 256 KiB decoded. Combined worker reports must fit
+the 1 MiB JSON frame. Documents for llms.txt stay separate.
+
+Each prompt argument declares `name`, `description` and a boolean `required`.
+Static messages have `role` (`user` or `assistant`) and `text`. Use `{name}`
+for literal string substitution or double braces for literal braces. Omitted
+optional arguments render as empty strings. Accessors, conversions and format
+expressions are invalid. Dynamic methods receive the supplied string arguments
+and return a list of the same role and text objects without further substitution.
+
+Pair one tool’s `ui_uri` with one packaged `ui://` resource in the same plugin.
+Use `text/html;profile=mcp-app` and UTF-8. Core applies the combined scopes of
+the tool, method and UI to both entries. Set `result_format="mcp"` to return
+an object with nonempty `text`, object `structuredContent` and object `_meta`.
+The tool output schema describes the public structure. A service output schema
+describes the complete envelope. The host receives component metadata, so
+keep secrets out of it. Other dictionaries retain their normal business meaning.
+
+Providers pass `epoch` to `RuntimeContext.mcp_access` and the same request
+reference and epoch to `resource_call`. For static reads and prompts pass
+`None` as the method. Only the current Core selection can supply the content.

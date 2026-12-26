@@ -48,6 +48,7 @@ class Worker:
                 )
             self.definition = value
         documents = {}
+        assets = {}
         for resource in self.definition.resources:
             if resource.kind == "llms.document":
                 package = importlib.resources.files(resource.data["package"])
@@ -57,7 +58,12 @@ class Worker:
                 if len(text.encode()) > 256 * 1024:
                     raise PluginError("document_too_large", "Document exceeds 256 KiB")
                 documents[resource.id] = text
+            elif resource.kind == "mcp.resource" and resource.data.get("path"):
+                from .mcp import read_asset
+
+                assets[resource.id] = read_asset(self.entrypoint, resource)
         return {
+            **({"mcp_assets": assets} if assets else {}),
             "protocol": 1,
             "definition": self.definition.model_dump(mode="json"),
             "documents": documents,
