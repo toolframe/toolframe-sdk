@@ -107,3 +107,87 @@ arbitrary unions and open dictionaries. Use handwritten `MethodSpec` values for
 other schemas and for internal or system methods. Pass them in
 `service_from("notes.api", Notes, version=1, methods={"status": status_spec})`.
 A name collision is an error. Keep dispatch for those methods in `invoke` too.
+
+## Bind one method to MCP
+
+To expose a tool, create a `Resource` explicitly. Add this after the
+`service_from` call above and pass `resources=(browse_tool,)` to
+`PluginDefinition`.
+
+```python
+from toolframe_sdk.mcp import bind_tool
+
+browse_tool = bind_tool(
+    notes,
+    method="browse",
+    id="list_notes",
+    title="List notes",
+    description="Find recent notes for review.",
+)
+```
+
+The resource targets `notes.api/browse`. Its ID and description can differ
+from the method's. Omitting `description` uses the method's description.
+The tool copies the method's input and output schemas, including defaults.
+Changing the Python default updates both declarations on the next build.
+Removing the resource leaves the service and its HTTP settings intact.
+
+Core checks the method's scopes and any extra business scopes passed as
+`required_scopes` on the binding. For example, to require both `notes.read`
+and `notes.agent`, declare `"notes.agent": ScopeSpec(title="Agent access")`
+in the plugin's authorization catalog and add
+`required_scopes=("notes.agent",)` to the binding. Bind only business methods.
+Use `DeclaredService("notes.api", existing_spec)` from `toolframe_sdk.typed`
+to bind a handwritten `ServiceSpec`. Handwritten resources can appear in the
+same tuple. Each tool ID must be unique within the plugin.
+
+### Restrict a tool
+
+Supply a complete `input_schema` or `output_schema` to narrow the corresponding
+contract. For example, the following tool accepts up to ten notes and defaults
+to five. The HTTP endpoint still accepts up to 100 and defaults to 20.
+
+```python
+from copy import deepcopy
+
+params = deepcopy(notes.spec.methods["browse"].input_schema)
+params["properties"]["limit"].update(maximum=10, default=5)
+short_list = bind_tool(notes, method="browse", id="short_list", input_schema=params)
+```
+
+The helper checks inline schemas conservatively. Keep existing types, required
+keys, defaults and object restrictions. A default can change if the new value
+satisfies the restricted schema. You can raise a minimum, lower a maximum,
+restrict string or array lengths, narrow enum choices, require more fields
+or omit optional properties from closed objects. Restrictions also apply to
+array items and corresponding `anyOf` branches. A narrower output schema
+validates the actual result. The binding does not transform data or hide
+fields. Use a separate service method for different results or a handwritten
+`Resource` for schemas involving references or other unsupported keywords.
+
+### Return an MCP result with a UI
+
+For a method returning an MCP result, annotate its complete result. For
+example, use the following types with `Page` from the service above.
+
+```python
+class ComponentState(TypedDict):
+    selected: int
+
+
+class PresentedPage(TypedDict):
+    text: str
+    structuredContent: Page
+    _meta: ComponentState
+```
+
+Mark and dispatch a method returning `PresentedPage` and supply nonempty
+`text`. Set `result_format="mcp"` on its binding. The method keeps the complete
+envelope. The tool's output schema and any `output_schema` restriction apply
+only to `structuredContent`. Without that option, the whole result is ordinary
+business data.
+
+To pair a tool with a UI, pass `ui_uri="ui://notes/list.html"` and declare the
+matching packaged `mcp.resource` in the same plugin. Set `prefersBorder` on
+that resource. See [MCP presentations](contracts.md#mcp-presentations) for
+the media type, packaging and combined permissions.

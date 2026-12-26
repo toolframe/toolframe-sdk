@@ -10,13 +10,16 @@ from hashlib import sha256
 from importlib.metadata import entry_points
 from pathlib import Path
 from string import Formatter
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 from urllib.parse import unquote
 
-from pydantic import Field, StrictBool, model_validator
+from pydantic import Field, StrictBool, ValidationError, model_validator
 
-from .contracts import Contract, PluginError
+from .contracts import Contract, PluginError, Resource
 from .web import relative_file
+
+if TYPE_CHECKING:
+    from .typed import DeclaredService
 
 APP_MIME_TYPE = "text/html;profile=mcp-app"
 MAX_ASSET_BYTES = 256 * 1024
@@ -211,6 +214,65 @@ class McpToolResult(Contract):
     text: Nonempty
     structured_content: dict[str, Any] = Field(alias="structuredContent")
     component: dict[str, Any] = Field(alias="_meta")
+
+
+def bind_tool(
+    service: DeclaredService,
+    *,
+    method: str,
+    id: str,
+    title: str = "",
+    description: str | None = None,
+    required_scopes: tuple[str, ...] = (),
+    input_schema: dict[str, Any] | None = None,
+    output_schema: dict[str, Any] | None = None,
+    ui_uri: str | None = None,
+    result_format: Literal["mcp"] | None = None,
+) -> Resource:
+    """Publish one declared business method with optional extra restrictions."""
+    from ._tool_schema import public_output, tool_schema
+    from .typed import _business_scopes
+
+    if not isinstance(method, str) or not method:
+        raise ValueError(f"{service.name}.method requires a declared method name")
+    path = f"{service.name}/{method}"
+    target = service.spec.methods.get(method)
+    if target is None:
+        raise ValueError(f"{path} is not a declared method")
+    if target.audience != "business":
+        raise ValueError(f"{path}.audience must be business for MCP tools")
+    if not _business_scopes(target.required_scopes, f"{path}.required_scopes"):
+        raise ValueError(f"{path}.required_scopes must include a business scope")
+    extra = _business_scopes(required_scopes, f"{path}.required_scopes")
+    if description is not None and not isinstance(description, str):
+        raise ValueError(f"{path}.description must be a string")
+
+    output = target.output_schema
+    if result_format is not None:
+        if result_format != "mcp":
+            raise ValueError(f"{path}.result_format must be 'mcp' when supplied")
+        output = public_output(output, f"{path}.output_schema")
+    data = {
+        "service": service.name,
+        "method": method,
+        "description": target.description if description is None else description,
+        "input_schema": tool_schema(
+            target.input_schema, input_schema, f"{path}.input_schema"
+        ),
+        "output_schema": tool_schema(output, output_schema, f"{path}.output_schema"),
+    }
+    if result_format is not None:
+        data["result_format"] = result_format
+    if ui_uri is not None:
+        data["ui_uri"] = ui_uri
+    try:
+        return Resource(
+            id=id, kind="mcp.tool", title=title, required_scopes=extra, data=data
+        )
+    except ValidationError as error:
+        issue = error.errors(include_input=False)[0]
+        field = ".".join(map(str, issue["loc"])) or "ui_uri"
+        raise ValueError(f"{path}.{field} {issue['msg']}") from error
 
 
 def check_links(resources):

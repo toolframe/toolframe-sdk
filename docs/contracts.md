@@ -101,6 +101,9 @@ presentation contract 1. An existing tool keeps its service, method, schemas,
 scopes, owned key and ordinary JSON result. Existing definitions and worker
 reports have no new default fields. The SDK has no MCP server dependency.
 
+To derive a tool from a declared business method, see
+[Bind one method to MCP](typed-services.md#bind-one-method-to-mcp).
+
 Each declaration uses a separate `Resource` with an owner-local ID and
 `required_scopes`. Use the following fields in `data`.
 
