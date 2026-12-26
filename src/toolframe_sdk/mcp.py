@@ -6,17 +6,21 @@ import base64
 import binascii
 import importlib
 import re
+from dataclasses import dataclass
 from hashlib import sha256
 from importlib.metadata import entry_points
 from pathlib import Path
 from string import Formatter
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 from urllib.parse import unquote
 
-from pydantic import Field, StrictBool, model_validator
+from pydantic import Field, StrictBool, ValidationError, model_validator
 
-from .contracts import Contract, PluginError
+from .contracts import Contract, PluginDefinition, PluginError, Resource, digest
 from .web import relative_file
+
+if TYPE_CHECKING:
+    from .typed import DeclaredService
 
 APP_MIME_TYPE = "text/html;profile=mcp-app"
 MAX_ASSET_BYTES = 256 * 1024
@@ -211,6 +215,139 @@ class McpToolResult(Contract):
     text: Nonempty
     structured_content: dict[str, Any] = Field(alias="structuredContent")
     component: dict[str, Any] = Field(alias="_meta")
+
+
+@dataclass(frozen=True)
+class _ToolBinding:
+    """Local fingerprints of the original method and its separate tool projection."""
+
+    service: str
+    method: str
+    version: int
+    method_fields: dict[str, str]
+    tool_fields: dict[str, str]
+
+    def check(self, definition: PluginDefinition, resource: Resource) -> None:
+        path = f"{self.service}/{self.method}"
+        for name in resource.required_scopes:
+            scope = definition.authorization.scopes.get(name)
+            if scope is None or scope.category != "business":
+                raise ValueError(
+                    f"{path}.required_scopes requires {name} to be a business scope"
+                )
+        for key, expected in self.tool_fields.items():
+            if digest(resource.data.get(key)) != expected:
+                raise ValueError(f"{path} tool {key} changed after bind_tool")
+
+        service = definition.services.get(self.service)
+        if service is None:
+            versions = {
+                dep.version
+                for dep in definition.requires.values()
+                if dep.service == self.service
+            }
+            if not versions:
+                raise ValueError(
+                    f"{path} service is missing from services and requires"
+                )
+            if self.version not in versions:
+                raise ValueError(
+                    f"{path} external service version differs from bind_tool"
+                )
+            return
+        if service.version != self.version:
+            raise ValueError(f"{path} service version differs from bind_tool")
+        target = service.methods.get(self.method)
+        if target is None:
+            raise ValueError(f"{path} method is missing from the declared service")
+        for key, expected in self.method_fields.items():
+            if digest(getattr(target, key)) != expected:
+                raise ValueError(
+                    f"{path}.{key} changed after bind_tool. Rebuild the binding."
+                )
+
+
+def bind_tool(
+    service: DeclaredService,
+    *,
+    method: str,
+    id: str,
+    title: str = "",
+    description: str | None = None,
+    required_scopes: tuple[str, ...] = (),
+    input_schema: dict[str, Any] | None = None,
+    output_schema: dict[str, Any] | None = None,
+    ui_uri: str | None = None,
+    result_format: Literal["mcp"] | None = None,
+) -> Resource:
+    """Publish one declared business method with optional extra restrictions."""
+    from ._tool_schema import check_tool_result, public_output, tool_schema
+    from .typed import _business_scopes
+
+    if not isinstance(method, str) or not method:
+        raise ValueError(f"{service.name}.method requires a declared method name")
+    path = f"{service.name}/{method}"
+    target = service.spec.methods.get(method)
+    if target is None:
+        raise ValueError(f"{path} is not a declared method")
+    if target.audience != "business":
+        raise ValueError(f"{path}.audience must be business for MCP tools")
+    if not _business_scopes(target.required_scopes, f"{path}.required_scopes"):
+        raise ValueError(f"{path}.required_scopes must include a business scope")
+    extra = _business_scopes(required_scopes, f"{path}.required_scopes")
+    if description is not None and not isinstance(description, str):
+        raise ValueError(f"{path}.description must be a string")
+
+    output = target.output_schema
+    check_tool_result(output, f"{path}.output_schema")
+    if result_format is not None:
+        if result_format != "mcp":
+            raise ValueError(f"{path}.result_format must be 'mcp' when supplied")
+        output = public_output(output, f"{path}.output_schema")
+    data = {
+        "service": service.name,
+        "method": method,
+        "description": target.description if description is None else description,
+        "input_schema": tool_schema(
+            target.input_schema, input_schema, f"{path}.input_schema"
+        ),
+        "output_schema": tool_schema(output, output_schema, f"{path}.output_schema"),
+    }
+    if output_schema is not None:
+        check_tool_result(data["output_schema"], f"{path}.output_schema")
+    if result_format is not None:
+        data["result_format"] = result_format
+    if ui_uri is not None:
+        data["ui_uri"] = ui_uri
+    try:
+        resource = Resource(
+            id=id, kind="mcp.tool", title=title, required_scopes=extra, data=data
+        )
+    except ValidationError as error:
+        issue = error.errors(include_input=False)[0]
+        field = ".".join(map(str, issue["loc"])) or "ui_uri"
+        raise ValueError(f"{path}.{field} {issue['msg']}") from error
+
+    binding = _ToolBinding(
+        service.name,
+        method,
+        service.spec.version,
+        {key: digest(value) for key, value in target.model_dump().items()},
+        {
+            key: digest(data.get(key))
+            for key in (
+                "service",
+                "method",
+                "input_schema",
+                "output_schema",
+                "result_format",
+            )
+        },
+    )
+    # Keep the check on this instance only. It must not affect the public
+    # Resource fields, equality with handwritten resources or the wire format.
+    object.__setattr__(resource, "_tool_binding", binding)
+    return resource
 
 
 def check_links(resources):

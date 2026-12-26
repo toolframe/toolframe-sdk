@@ -52,6 +52,7 @@ allow compatible updates under the [compatibility policy](docs/compatibility.md)
 
 | I want to… | Start here |
 | --- | --- |
+| Declare services from Python types | [Typed services](docs/typed-services.md) |
 | Declare permissions and resources | [Plugin and worker contracts](docs/contracts.md) |
 | Store data | [SQL](docs/storage.md) · [Objects](docs/object-storage.md) |
 | Use AWS from a plugin | [Plugin-scoped AWS sessions](docs/aws.md) |

@@ -288,21 +288,42 @@ class PluginDefinition(Contract):
             if self.kind == "business" and scope.category != "business":
                 raise ValueError("Business plugins cannot declare system privileges")
         known = set(self.authorization.scopes) | set(SYSTEM_SCOPES)
-        for service in self.services.values():
-            for method in service.methods.values():
-                if not set(method.required_scopes) <= known:
-                    raise ValueError("Method references an undeclared scope")
+        for service_name, service in self.services.items():
+            for method_name, method in service.methods.items():
                 for name in method.required_scopes:
+                    if name not in known:
+                        raise ValueError(
+                            f"{service_name}/{method_name}.required_scopes references "
+                            f"an undeclared scope {name}"
+                        )
                     category = (
                         self.authorization.scopes[name].category
                         if name in self.authorization.scopes
                         else "system"
                     )
                     if category != method.audience:
-                        raise ValueError("Method audience and scope category disagree")
+                        raise ValueError(
+                            f"{service_name}/{method_name}.required_scopes: "
+                            f"Method audience and scope category disagree for {name}"
+                        )
+        identities = set()
         for resource in self.resources:
-            if not set(resource.required_scopes) <= known:
-                raise ValueError("Resource references an undeclared scope")
+            identity = resource.kind, resource.id
+            location = f"{resource.kind}/{resource.id}"
+            if resource.kind == "mcp.tool":
+                location += f" ({resource.data['service']}/{resource.data['method']})"
+            if identity in identities:
+                raise ValueError(f"Duplicate owned resource {location}")
+            identities.add(identity)
+            for name in resource.required_scopes:
+                if name not in known:
+                    raise ValueError(
+                        f"{location}.required_scopes references an undeclared scope {name}"
+                    )
+            if resource.kind == "mcp.tool":
+                binding = getattr(resource, "_tool_binding", None)
+                if binding is not None:
+                    binding.check(self, resource)
             if resource.kind == "dashboard.page" and not resource.required_scopes:
                 raise ValueError("Dashboard pages require explicit scopes")
         if ":" not in self.factory:
@@ -312,9 +333,6 @@ class PluginDefinition(Contract):
         from .mcp import check_links
 
         check_links(self.resources)
-        identities = [(item.kind, item.id) for item in self.resources]
-        if len(identities) != len(set(identities)):
-            raise ValueError("Duplicate owned resource")
         Draft202012Validator.check_schema(self.config_schema)
         return self
 
