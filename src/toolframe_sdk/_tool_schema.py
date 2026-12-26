@@ -80,7 +80,7 @@ def _declares_null(schema: dict) -> bool:
                     project(part, trail, positive=positive) for part in node[key]
                 ]
         if "not" in node:
-            probe["not"] = project(node["not"], trail, positive=False)
+            probe["not"] = project(node["not"], trail, positive=not positive)
         if "$ref" in node:
             target = _local_definition(schema, node["$ref"])
             probe.setdefault("allOf", []).append(

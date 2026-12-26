@@ -165,8 +165,11 @@ array items remain valid.
 
 For handwritten methods, the check considers explicit null alternatives in
 `allOf`, `anyOf` and `oneOf` and follows direct local references such as
-`#/$defs/Result` and `#/definitions/Result`. A constraint that excludes null,
-such as `{"not": {"type": "null"}}`, keeps the result eligible. The check
+`#/$defs/Result` and `#/definitions/Result`. A single `not` around
+`{"type": "null"}` excludes null. A second `not` reverses that exclusion,
+so `bind_tool` rejects the result.
+
+This bounded check cannot determine nullability for every JSON Schema. It
 never fetches schemas. It visits up to 128 nodes across 16 levels and follows
 local references up to 1,024 characters long. For open schemas, unresolved or
 cyclic references, conditional schemas and combinations beyond these limits,

@@ -662,6 +662,7 @@ def bind_output(schema):
     "schema",
     [
         {"allOf": [{"type": "null"}]},
+        pytest.param({"not": {"not": {"type": "null"}}}, id="double-negation"),
         {"allOf": [{"type": ["null", "object"]}, {"description": "Optional result"}]},
         {"$defs": {"absent": {"type": "null"}}, "$ref": "#/$defs/absent"},
         {"$defs": {"a/b~c": {"const": None}}, "$ref": "#/$defs/a~1b~0c"},
