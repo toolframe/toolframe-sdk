@@ -161,8 +161,16 @@ top-level null as a failed tool call. `bind_tool` rejects an explicitly nullable
 result at declaration time. To publish a lookup, return an object with a
 nullable field, such as `class Lookup(TypedDict): note: Note | None`. Return
 `{"note": None}` when no note matches. Nullable parameters, nested fields and
-array items remain valid. For an open handwritten output schema, ensure that
-the implementation always returns a non-null result.
+array items remain valid.
+
+For handwritten methods, the check considers explicit null alternatives in
+`allOf`, `anyOf` and `oneOf` and follows direct local references such as
+`#/$defs/Result` and `#/definitions/Result`. A constraint that excludes null,
+such as `{"not": {"type": "null"}}`, keeps the result eligible. The check
+never fetches schemas. It visits up to 128 nodes across 16 levels and follows
+local references up to 1,024 characters long. For open schemas, unresolved or
+cyclic references, conditional schemas and combinations beyond these limits,
+ensure that the implementation always returns a non-null result.
 
 ### Restrict a tool
 

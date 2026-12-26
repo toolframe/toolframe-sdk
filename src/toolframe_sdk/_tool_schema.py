@@ -2,6 +2,7 @@
 
 import json
 from copy import deepcopy
+from urllib.parse import unquote
 
 from jsonschema import Draft202012Validator, SchemaError, ValidationError
 
@@ -27,23 +28,71 @@ _KEYWORDS = {
 }
 
 
-def _declares_null(schema) -> bool:
-    # Inspect explicit alternatives at the result root only. An open schema
-    # makes no promise about nulls. Do not follow references or inspect fields.
-    if not isinstance(schema, dict):
+class _UnknownNullability(Exception):
+    """The result needs more than a bounded, local check."""
+
+
+def _local_definition(root: dict, ref: str):
+    if len(ref) > 1024 or not ref.startswith("#/"):
+        raise _UnknownNullability
+    try:
+        parts = unquote(ref[2:], errors="strict").split("/")
+    except UnicodeDecodeError as error:
+        raise _UnknownNullability from error
+    if len(parts) != 2 or parts[0] not in ("$defs", "definitions"):
+        raise _UnknownNullability
+    name = parts[1].replace("~1", "/").replace("~0", "~")
+    return root.get(parts[0], {}).get(name)
+
+
+def _declares_null(schema: dict) -> bool:
+    # Project only constraints on the root value. The validator never receives
+    # references, fields, array items, or unused definitions to resolve.
+    remaining = 128
+    explicit = False
+
+    def project(node, trail=(), *, positive=True):
+        nonlocal remaining, explicit
+        if not remaining or len(trail) >= 16 or id(node) in trail:
+            raise _UnknownNullability
+        remaining -= 1
+        if isinstance(node, bool):
+            return node
+        if not isinstance(node, dict) or (trail and "$id" in node):
+            raise _UnknownNullability
+        if any(key in node for key in ("if", "$dynamicRef", "$recursiveRef")):
+            raise _UnknownNullability
+
+        kind = node.get("type")
+        if positive and (
+            kind == "null"
+            or (isinstance(kind, list) and "null" in kind)
+            or node.get("const", False) is None
+            or None in node.get("enum", ())
+        ):
+            explicit = True
+
+        probe = {k: node[k] for k in ("type", "const", "enum") if k in node}
+        trail = (*trail, id(node))
+        for key in ("allOf", "anyOf", "oneOf"):
+            if key in node:
+                probe[key] = [
+                    project(part, trail, positive=positive) for part in node[key]
+                ]
+        if "not" in node:
+            probe["not"] = project(node["not"], trail, positive=False)
+        if "$ref" in node:
+            target = _local_definition(schema, node["$ref"])
+            probe.setdefault("allOf", []).append(
+                project(target, trail, positive=positive)
+            )
+        return probe
+
+    try:
+        probe = project(schema)
+    except _UnknownNullability:
         return False
-    if "type" in schema:
-        kind = schema["type"]
-        return kind == "null" or (isinstance(kind, list) and "null" in kind)
-    if "const" in schema:
-        return schema["const"] is None
-    if "enum" in schema:
-        return None in schema["enum"]
-    return any(
-        _declares_null(choice)
-        for keyword in ("anyOf", "oneOf")
-        for choice in schema.get(keyword, ())
-    )
+    return explicit and Draft202012Validator(probe).is_valid(None)
 
 
 def check_tool_result(schema: dict, path: str) -> None:

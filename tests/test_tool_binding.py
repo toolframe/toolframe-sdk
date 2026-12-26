@@ -650,3 +650,99 @@ def test_tool_output_override_cannot_declare_null_for_an_open_method():
     assert bind_tool(service, method="find", id="legacy").data["output_schema"] == {}
     with pytest.raises(ValueError, match="find.*output_schema.*null"):
         bind_tool(service, method="find", id="find", output_schema={"type": "null"})
+
+
+def bind_output(schema):
+    target = MethodSpec(audience="business", required_scopes=READ, output_schema=schema)
+    service = DeclaredService(SERVICE, ServiceSpec(methods={"lookup": target}))
+    return bind_tool(service, method="lookup", id="lookup")
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"allOf": [{"type": "null"}]},
+        {"allOf": [{"type": ["null", "object"]}, {"description": "Optional result"}]},
+        {"$defs": {"absent": {"type": "null"}}, "$ref": "#/$defs/absent"},
+        {"$defs": {"a/b~c": {"const": None}}, "$ref": "#/$defs/a~1b~0c"},
+        {"$defs": {"no match": {"type": "null"}}, "$ref": "#/$defs/no%20match"},
+        {"definitions": {"missing": {"enum": [None]}}, "$ref": "#/definitions/missing"},
+        {
+            "$defs": {
+                "nullable": {"anyOf": [{"type": "object"}, {"type": "null"}]},
+                "result": {"$ref": "#/$defs/nullable"},
+            },
+            "allOf": [{"$ref": "#/$defs/result"}, {"not": {"type": "integer"}}],
+        },
+    ],
+)
+def test_explicit_null_via_local_references_and_intersections(schema):
+    validate(schema, None)
+    with pytest.raises(
+        ValueError, match=r"books\.catalog/lookup.output_schema.*null.*object.*field"
+    ):
+        bind_output(schema)
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"type": ["object", "null"], "not": {"type": "null"}},
+        {"allOf": [{"type": ["object", "null"]}, {"type": "object"}]},
+        {"allOf": [{"type": ["object", "null"]}, {"not": {"const": None}}]},
+        {"allOf": [{"anyOf": [False, {"type": "object"}]}, {"enum": [None, {}]}]},
+        {
+            "$defs": {"maybe": {"type": ["object", "null"]}},
+            "$ref": "#/$defs/maybe",
+            "type": "object",
+        },
+        {
+            "$defs": {"maybe": {"type": ["object", "null"]}},
+            "$ref": "#/$defs/maybe",
+            "not": {"type": "null"},
+        },
+        {"oneOf": [{"type": ["object", "null"]}, {"type": "null"}]},
+        {"type": ["object", "null"], "enum": [{}]},
+        {
+            "$defs": {"missing": {"type": "null"}},
+            "type": "object",
+            "properties": {"note": {"$ref": "#/$defs/missing"}},
+        },
+    ],
+)
+def test_legitimate_combinations_that_exclude_null_keep_their_schema(schema):
+    validate(schema, {})
+    with pytest.raises(ValidationError):
+        validate(schema, None)
+    assert bind_output(schema).data["output_schema"] == schema
+
+
+def test_null_check_never_retrieves_remote_references_or_expands_unbounded_graphs(
+    monkeypatch,
+):
+    import socket
+
+    def no_network(*args, **kwargs):
+        raise AssertionError("Tool binding must not fetch schemas")
+
+    monkeypatch.setattr(socket, "getaddrinfo", no_network)
+    cyclic = {"$defs": {"loop": {"$ref": "#/$defs/loop"}}, "$ref": "#/$defs/loop"}
+    graph = {"leaf": {"type": "object"}}
+    for index in range(50):
+        ref = f"#/$defs/{index - 1 if index else 'leaf'}"
+        graph[str(index)] = {"allOf": [{"$ref": ref}, {"$ref": ref}]}
+    for schema in [
+        cyclic,
+        {"$ref": "#"},
+        {"$ref": "https://schemas.invalid/result.json"},
+        {"$ref": "#/$defs/unknown"},
+        {"$defs": graph, "$ref": "#/$defs/49"},
+        {"allOf": [{"type": "null"}, *([True] * 150)]},
+        {"type": ["object", "null"], "if": True, "then": {"type": "object"}},
+        {
+            "$defs": {"child": {"type": "null"}},
+            "type": "array",
+            "items": {"$ref": "#/$defs/child"},
+        },
+    ]:
+        assert bind_output(schema).data["output_schema"] == schema
