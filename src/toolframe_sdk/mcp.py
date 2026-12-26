@@ -51,6 +51,9 @@ class McpResourceData(_Source):
     mime_type: Nonempty
     encoding: Literal["text", "base64"] = "text"
     path: Nonempty | None = None
+    prefers_border: StrictBool = Field(
+        default=False, alias="prefersBorder", exclude_if=lambda value: not value
+    )
 
     @model_validator(mode="after")
     def check(self):
@@ -65,6 +68,8 @@ class McpResourceData(_Source):
                 or self.encoding != "text"
             ):
                 raise ValueError("Apps require a packaged UTF-8 MCP App HTML resource")
+        elif "prefers_border" in self.model_fields_set:
+            raise ValueError("prefersBorder requires a ui:// resource")
         elif not re.fullmatch(r"[\w.+-]+/[\w.+-]+", self.mime_type, re.ASCII):
             raise ValueError("Use a MIME type without parameters")
         return self

@@ -136,6 +136,11 @@ The tool output schema describes the public structure. A service output schema
 describes the complete envelope. The host receives component metadata, so
 keep secrets out of it. Other dictionaries retain their normal business meaning.
 
+To request a border and background, include `"prefersBorder": True` in that
+`ui://` resource’s `Resource.data` dictionary. Each UI has its own preference.
+Omit the key or set it to `False` for a borderless view. Only Python booleans
+are valid. The host decides how to display the UI.
+
 Providers pass `epoch` to `RuntimeContext.mcp_access` and the same request
 reference and epoch to `resource_call`. For static reads and prompts pass
 `None` as the method. Only the current Core selection can supply the content.

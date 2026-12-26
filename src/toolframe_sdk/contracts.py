@@ -165,6 +165,8 @@ class Resource(Contract):
             contract = McpResourceData if self.kind == "mcp.resource" else McpPromptData
             contract.model_validate(self.data)
         elif self.kind == "mcp.tool":
+            if "prefersBorder" in self.data:
+                raise ValueError("Declare prefersBorder on the ui:// resource")
             if "ui_uri" in self.data:
                 from .mcp import check_uri
 

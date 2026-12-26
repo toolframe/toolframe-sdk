@@ -17,6 +17,7 @@ from toolframe_sdk.mcp import (
     APP_MIME_TYPE,
     MAX_ASSET_BYTES,
     McpPromptData,
+    McpResourceData,
     McpToolResult,
     read_asset,
     validate_content,
@@ -29,6 +30,11 @@ ASSET = {
     "uri": "demo://items/help",
     "mime_type": "text/plain",
     "path": "help.txt",
+}
+APP = ASSET | {
+    "uri": "ui://items/index.html",
+    "mime_type": APP_MIME_TYPE,
+    "path": "index.html",
 }
 PROMPT = {
     "name": "explain",
@@ -109,12 +115,46 @@ def test_invalid_resource(change):
         Resource(id="x", kind="mcp.resource", data=ASSET | change)
 
 
+@pytest.mark.parametrize(
+    "settings, expected",
+    [({}, False), ({"prefersBorder": False}, False), ({"prefersBorder": True}, True)],
+)
+def test_border_preference_preserves_declared_data(settings, expected):
+    data = APP | settings
+    asset = Resource(id="view", kind="mcp.resource", data=data)
+    assert asset.model_dump(mode="json")["data"] == data
+    assert McpResourceData.model_validate(asset.data).prefers_border is expected
+
+
+def test_ordinary_resource_data_round_trips_without_a_border_preference():
+    asset = McpResourceData.model_validate(ASSET)
+    data = asset.model_dump(by_alias=True)
+    assert "prefersBorder" not in data
+    assert McpResourceData.model_validate(data) == asset
+
+
+@pytest.mark.parametrize("value", [None, 0, 1, "true", "false", [], {}])
+def test_border_preference_requires_a_boolean(value):
+    with pytest.raises(ValidationError):
+        Resource(id="view", kind="mcp.resource", data=APP | {"prefersBorder": value})
+
+
+@pytest.mark.parametrize("value", [True, False])
+@pytest.mark.parametrize(
+    "kind, data",
+    [
+        ("mcp.resource", ASSET),
+        ("mcp.tool", {"service": "s", "method": "m", "ui_uri": APP["uri"]}),
+        ("mcp.prompt", PROMPT),
+    ],
+)
+def test_border_preference_only_applies_to_ui_resources(kind, data, value):
+    with pytest.raises(ValidationError, match="prefersBorder"):
+        Resource(id="x", kind=kind, data=data | {"prefersBorder": value})
+
+
 def test_ui_requires_own_matching_tool_and_unique_name():
-    asset = Resource(
-        id="x",
-        kind="mcp.resource",
-        data=ASSET | {"uri": "ui://items/index.html", "mime_type": APP_MIME_TYPE},
-    )
+    asset = Resource(id="x", kind="mcp.resource", data=APP)
     tool = Resource(
         id="t",
         kind="mcp.tool",
