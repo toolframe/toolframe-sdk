@@ -330,9 +330,15 @@ class PluginDefinition(Contract):
             raise ValueError("Factory must be module:attribute")
         if (self.kind == "provider") != (self.provider_kind is not None):
             raise ValueError("Provider kind is required only for provider plugins")
-        from .mcp import check_links
+        # Plain MCP tools have no links and need no presentation helpers.
+        if any(
+            resource.kind.startswith("mcp.")
+            and (resource.kind != "mcp.tool" or "ui_uri" in resource.data)
+            for resource in self.resources
+        ):
+            from .mcp import check_links
 
-        check_links(self.resources)
+            check_links(self.resources)
         Draft202012Validator.check_schema(self.config_schema)
         return self
 
