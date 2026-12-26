@@ -93,3 +93,82 @@ Optional [runtime tracing](../docs/tracing.md) connects HTTP and nested plugin c
 through W3C trace context. It is disabled by default and uses the `tracing` extra
 only when explicitly enabled by the host.
 Log export is separately opt-in through `OTEL_LOGS_EXPORTER=otlp`.
+
+## MCP presentations
+
+SDK 0.4.4 adds optional declarations for a provider that implements MCP
+presentation contract 1. An existing tool keeps its service, method, schemas,
+scopes, owned key and ordinary JSON result. Existing definitions and worker
+reports have no new default fields. The SDK has no MCP server dependency.
+
+Each declaration uses a separate `Resource` with an owner-local ID and
+`required_scopes`. Use the following fields in `data`.
+
+| Kind | Required fields | Source |
+| --- | --- | --- |
+| `mcp.resource` | `uri`, `name`, `description`, `mime_type` | A packaged `path` or a read-only business `service` and `method` |
+| `mcp.resource_template` | `uri_template`, `name`, `description`, `mime_type` | A read-only business `service` and `method` |
+| `mcp.prompt` | `name`, `description`, `arguments` | A nonempty `messages` list or a read-only business `service` and `method` |
+| `mcp.tool` | `service`, `method` | Optional `input_schema`, `output_schema`, `ui_uri` and `result_format` |
+
+Resource URIs are identifiers with a lowercase scheme, host and optional
+path segments. No fetch or file URI resolution occurs. Names start with an
+ASCII letter or underscore and allow letters, digits, underscores and hyphens.
+The owning worker reads packaged paths under the entry point’s top-level
+regular package. Include the files in the wheel with SHA-256 RECORD entries.
+Use canonical relative paths without symbolic links, dot segments or escapes.
+The default encoding is UTF-8 text. Set `encoding="base64"` for binary data.
+A dynamic fixed-URI read receives `{}` and returns text or canonical Base64.
+Each resource is limited to 256 KiB decoded. Combined worker reports must fit
+the 1 MiB JSON frame. Documents for llms.txt stay separate.
+
+A resource template such as `notes://items/{id}` binds `notes://items/A%201`
+to `{"id": "A 1"}`. Its method returns text or canonical Base64 according to
+`encoding`. Core checks both the resource and method scopes and binds the URI
+again at invocation. A missing optional service hides the template.
+
+Templates use a subset of RFC 6570 simple expansion. Use a fixed lowercase
+scheme and authority and one to sixteen distinct `{name}` path segments.
+Names begin with an ASCII letter or underscore, followed by ASCII letters,
+digits or underscores, up to 64 characters. Literal segments contain only
+ASCII letters, digits and `-._~`. The reserved schemes `ui`, `file`, `data`,
+`javascript`, `http` and `https` are unavailable. A template can contain up to
+2,048 characters. Fixed URIs and templates must never overlap across plugins.
+
+Each variable occupies one nonempty segment. Encode UTF-8 bytes outside the
+unreserved set as `%HH`. Values are decoded once, must be printable and may
+contain up to 256 characters. Dot segments and decoded `/`, `\`, `%`, `?` and
+`#` are invalid. The concrete URI is limited to 4,096 characters. Queries,
+fragments, operators, modifiers and packaged file paths are unsupported.
+
+Each prompt argument declares `name`, `description` and a boolean `required`.
+Static messages have `role` (`user` or `assistant`) and `text`. Use `{name}`
+for literal string substitution or double braces for literal braces. Omitted
+optional arguments render as empty strings. Accessors, conversions and format
+expressions are invalid. Dynamic methods receive the supplied string arguments
+and return a list of the same role and text objects without further substitution.
+
+Pair one tool’s `ui_uri` with one packaged `ui://` resource in the same plugin.
+Use `text/html;profile=mcp-app` and UTF-8. Core applies the combined scopes of
+the tool, method and UI to both entries. Set `result_format="mcp"` to return
+an object with nonempty `text`, object `structuredContent` and object `_meta`.
+The tool output schema describes the public structure. A service output schema
+describes the complete envelope. The host receives component metadata, so
+keep secrets out of it. Other dictionaries retain their normal business meaning.
+
+To request a border and background, include `"prefersBorder": True` in that
+`ui://` resource’s `Resource.data` dictionary. Each UI has its own preference.
+Omit the key or set it to `False` for a borderless view. Only Python booleans
+are valid. The host decides how to display the UI.
+
+Providers pass `epoch` to `RuntimeContext.mcp_access` and the same request
+reference and epoch to `resource_call`. For static reads and prompts pass
+`None` as the method. Only the current Core selection can supply the content.
+
+A provider that reports `mcp_list_changed: true` must keep sessions usable
+across catalog updates. Its `commit(epoch)` selects a prepared catalog.
+Core calls `published(epoch)` separately after admission succeeds. Queue
+notification work there and return immediately. Use the active GET request’s
+opaque reference with `mcp_access` to check visibility before delivery.
+Ignore superseded epochs. A provider without this flag keeps the original
+replacement behavior.

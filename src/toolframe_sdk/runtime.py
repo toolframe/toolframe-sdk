@@ -142,10 +142,15 @@ class RuntimeContext:
             },
         )
 
-    async def mcp_access(self, access_context):
+    async def mcp_access(self, access_context, *, epoch=None):
         """Resolve a core-issued MCP request credential; MCP providers only."""
         return await self.peer.request(
-            "mcp.access", {"access_context": access_context}, timeout=30
+            "mcp.access",
+            {
+                "access_context": access_context,
+                **({"epoch": epoch} if epoch is not None else {}),
+            },
+            timeout=30,
         )
 
     def object_store(self, alias="objects"):
@@ -384,6 +389,10 @@ class Plugin:
         return {"epoch": epoch}
 
     async def commit(self, epoch: str):
+        return {"epoch": epoch}
+
+    async def published(self, epoch: str):
+        """Queue change hints after Core admits a successfully published cohort."""
         return {"epoch": epoch}
 
     async def abort(self, epoch: str):

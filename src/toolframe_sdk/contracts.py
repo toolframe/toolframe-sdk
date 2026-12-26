@@ -134,7 +134,15 @@ class Requirement(Contract):
 
 class Resource(Contract):
     id: str = Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")
-    kind: Literal["dashboard.page", "mcp.tool", "llms.document", "web.app"]
+    kind: Literal[
+        "dashboard.page",
+        "mcp.tool",
+        "mcp.resource",
+        "mcp.resource_template",
+        "mcp.prompt",
+        "llms.document",
+        "web.app",
+    ]
     title: str = ""
     required_scopes: tuple[str, ...] = ()
     data: dict[str, Any] = Field(default_factory=dict)
@@ -152,7 +160,26 @@ class Resource(Contract):
                     "Web resource id must use lowercase letters, digits and hyphens"
                 )
             WebResourceData.model_validate(self.data)
+        elif self.kind in {"mcp.resource", "mcp.resource_template", "mcp.prompt"}:
+            from .mcp import McpPromptData, McpResourceData, McpResourceTemplateData
+
+            contract = {
+                "mcp.resource": McpResourceData,
+                "mcp.resource_template": McpResourceTemplateData,
+                "mcp.prompt": McpPromptData,
+            }[self.kind]
+            contract.model_validate(self.data)
         elif self.kind == "mcp.tool":
+            if "prefersBorder" in self.data:
+                raise ValueError("Declare prefersBorder on the ui:// resource")
+            if "ui_uri" in self.data:
+                from .mcp import check_uri
+
+                check_uri(self.data["ui_uri"])
+                if not self.data["ui_uri"].startswith("ui://"):
+                    raise ValueError("Tool UI must use ui://")
+            if "result_format" in self.data and self.data["result_format"] != "mcp":
+                raise ValueError("Unknown tool result format")
             if not self.data.get("service") or not self.data.get("method"):
                 raise ValueError("Tool requires a service and method")
             for field in ("input_schema", "output_schema"):
@@ -282,6 +309,9 @@ class PluginDefinition(Contract):
             raise ValueError("Factory must be module:attribute")
         if (self.kind == "provider") != (self.provider_kind is not None):
             raise ValueError("Provider kind is required only for provider plugins")
+        from .mcp import check_links
+
+        check_links(self.resources)
         identities = [(item.kind, item.id) for item in self.resources]
         if len(identities) != len(set(identities)):
             raise ValueError("Duplicate owned resource")
