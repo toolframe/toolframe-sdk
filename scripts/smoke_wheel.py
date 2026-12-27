@@ -6,11 +6,21 @@ import importlib.resources
 import sys
 import tomllib
 from pathlib import Path
+from typing import get_type_hints
 
 import jsonschema
 import pydantic
 
 import toolframe_sdk
+
+
+def check_binding_hints() -> None:
+    from toolframe_sdk.mcp import bind_tool
+    from toolframe_sdk.typed import DeclaredService
+
+    hints = get_type_hints(bind_tool)
+    assert hints["service"] is DeclaredService
+    assert hints["return"] is toolframe_sdk.Resource
 
 
 def main() -> None:
@@ -52,6 +62,8 @@ def main() -> None:
         toolframe_sdk.PluginDefinition.model_validate_json(definition.model_dump_json())
         == definition
     )
+    assert "toolframe_sdk.typed" not in sys.modules
+    check_binding_hints()
     toolframe_sdk.validate({"type": "integer"}, 1)
     try:
         toolframe_sdk.validate({"type": "integer"}, "invalid")
