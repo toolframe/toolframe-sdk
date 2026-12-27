@@ -11,16 +11,14 @@ from hashlib import sha256
 from importlib.metadata import entry_points
 from pathlib import Path
 from string import Formatter
-from typing import TYPE_CHECKING, Annotated, Any, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import unquote
 
 from pydantic import Field, StrictBool, ValidationError, model_validator
 
 from .contracts import Contract, PluginDefinition, PluginError, Resource, digest
+from .typed import DeclaredService, _business_scopes
 from .web import relative_file
-
-if TYPE_CHECKING:
-    from .typed import DeclaredService
 
 APP_MIME_TYPE = "text/html;profile=mcp-app"
 MAX_ASSET_BYTES = 256 * 1024
@@ -282,7 +280,6 @@ def bind_tool(
 ) -> Resource:
     """Publish one declared business method with optional extra restrictions."""
     from ._tool_schema import check_tool_result, public_output, tool_schema
-    from .typed import _business_scopes
 
     if not isinstance(method, str) or not method:
         raise ValueError(f"{service.name}.method requires a declared method name")

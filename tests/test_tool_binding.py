@@ -1,7 +1,7 @@
 """Opt-in bindings must preserve the same wire data as hand-authored tools."""
 
 from copy import deepcopy
-from typing import Annotated, NotRequired, TypedDict
+from typing import Annotated, NotRequired, TypedDict, get_type_hints
 
 import pytest
 from jsonschema import ValidationError
@@ -75,6 +75,15 @@ def definition(service, *resources):
         services={service.name: service.spec},
         resources=resources,
     )
+
+
+def test_bind_tool_type_hints_resolve_at_runtime():
+    for hints in (
+        get_type_hints(bind_tool),
+        get_type_hints(bind_tool, include_extras=True),
+    ):
+        assert hints["service"] is DeclaredService
+        assert hints["return"] is Resource
 
 
 @pytest.mark.parametrize("default", [50, 25])
